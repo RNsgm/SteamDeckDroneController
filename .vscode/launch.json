@@ -1,0 +1,60 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "type": "lldb",
+            "request": "launch",
+            "name": "Cargo Run",
+            "cargo": {
+                "args": [
+                    "run",
+                    "--package=CRSF_client",
+                    "--bin=CRSF_client"
+                ],
+                "filter": {
+                    "name": "CRSF_client",
+                    "kind": "bin"
+                }
+            },
+            "args": [],
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "type": "lldb",
+            "request": "launch",
+            "name": "Debug executable 'CRSF_client'",
+            "cargo": {
+                "args": [
+                    "build",
+                    "--bin=CRSF_client",
+                    "--package=CRSF_client"
+                ],
+                "filter": {
+                    "name": "CRSF_client",
+                    "kind": "bin"
+                }
+            },
+            "args": [],
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "type": "lldb",
+            "request": "launch",
+            "name": "Debug unit tests in executable 'CRSF_client'",
+            "cargo": {
+                "args": [
+                    "test",
+                    "--no-run",
+                    "--bin=CRSF_client",
+                    "--package=CRSF_client"
+                ],
+                "filter": {
+                    "name": "CRSF_client",
+                    "kind": "bin"
+                }
+            },
+            "args": [],
+            "cwd": "${workspaceFolder}"
+        }
+    ]
+}

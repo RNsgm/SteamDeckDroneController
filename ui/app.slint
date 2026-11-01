@@ -1,0 +1,436 @@
+// === Custom Button Component ===
+component CustomButton {
+    in property <string> text: "";
+    in property <color> bg-color: #424242;
+    in property <color> text-color: #fff;
+    
+    callback clicked();
+    
+    Rectangle {
+        width: root.width;
+        height: root.height;
+        background: touch.pressed ? bg-color.darker(20%) : bg-color;
+        border-radius: 4px;
+        
+        Text {
+            text: root.text;
+            color: root.text-color;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        
+        touch := TouchArea {
+            clicked => { root.clicked(); }
+        }
+    }
+}
+
+// === Momentary Button (for AUX4) ===
+component MomentaryButton {
+    in property <string> text: "";
+    in property <color> active-color: #2196F3;
+    
+    callback pressed();
+    callback released();
+    
+    Rectangle {
+        width: root.width;
+        height: root.height;
+        background: touch.pressed ? active-color : #424242;
+        border-radius: 4px;
+        
+        Text {
+            text: root.text;
+            color: touch.pressed ? #fff : #ccc;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        
+        touch := TouchArea {
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down) { root.pressed(); }
+                if (event.kind == PointerEventKind.up) { root.released(); }
+            }
+        }
+    }
+}
+
+// === DPad Widget ===
+component DPadWidget {
+    in property <float> left: 0;
+    in property <float> right: 0;
+    in property <float> up: 0;
+    in property <float> down: 0;
+    
+    width: 120px;
+    height: 120px;
+    
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #333;
+        border-radius: 8px;
+        
+        // Center (deadzone)
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 30px;
+            height: 30px;
+            background: #555;
+            border-radius: 15px;
+        }
+        
+        // Left indicator
+        Rectangle {
+            x: 10px;
+            y: (parent.height - self.height) / 2;
+            width: 40px * left;
+            height: 16px;
+            background: rgba(255, 100, 0, left * 0.8 + 0.2);
+            border-radius: 4px;
+        }
+        
+        // Right indicator
+        Rectangle {
+            x: parent.width - 10px - self.width;
+            y: (parent.height - self.height) / 2;
+            width: 40px * right;
+            height: 16px;
+            background: rgba(255, 100, 0, right * 0.8 + 0.2);
+            border-radius: 4px;
+        }
+        
+        // Up indicator
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: 10px;
+            width: 16px;
+            height: 40px * up;
+            background: rgba(255, 100, 0, up * 0.8 + 0.2);
+            border-radius: 4px;
+        }
+        
+        // Down indicator
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: parent.height - 10px - self.height;
+            width: 16px;
+            height: 40px * down;
+            background: rgba(255, 100, 0, down * 0.8 + 0.2);
+            border-radius: 4px;
+        }
+    }
+}
+
+// === Simple ComboBox ===
+component ComboBox {
+    in property <[string]> model: [];
+    callback selected(string);
+    
+    property <int> current-index: 0;
+    
+    Rectangle {
+        width: root.width;
+        height: root.height;
+        background: #333;
+        border-radius: 4px;
+        border-width: 1px;
+        border-color: #555;
+        
+        HorizontalLayout {
+            padding: 8px;
+            alignment: space-between;
+            
+            Text {
+                text: root.model.length > 0 ? root.model[root.current-index] : "--";
+                color: #fff;
+                vertical-alignment: center;
+            }
+            
+            Text {
+                text: "▼";
+                color: #888;
+                vertical-alignment: center;
+            }
+        }
+        
+        TouchArea {
+            clicked => {
+                if (root.model.length > 0) {
+                    root.current-index = Math.mod(root.current-index + 1, root.model.length);
+                    root.selected(root.model[root.current-index]);
+                }
+            }
+        }
+    }
+}
+
+// === MAIN WINDOW ===
+export component Root inherits Window {
+    // Properties
+    in property <string> gamepad-name: "Не подключен";
+    in property <string> port-status: "Ожидание...";
+    in property <[string]> port-model: [];
+    in property <[string]> baud-model: ["115200", "420000", "921600", "3750000"];
+    in property <string> selected-port: "";
+    in property <string> selected-baud: "921600";
+    in property <float> roll: 0;
+    in property <float> pitch: 0;
+    in property <float> yaw: 0;
+    in property <float> throttle: 0;
+    
+    // Telemetry properties
+    in property <string> telem-version: "---";
+    in property <float> telem-voltage: 0;
+    in property <float> telem-current: 0;
+    in property <int> telem-sats: 0;
+    in property <float> telem-alt: 0;
+    in property <float> telem-speed: 0;
+    in property <float> telem-rssi: 0;
+    in property <float> telem-pitch: 0;
+    in property <float> telem-roll: 0;
+    in property <float> telem-yaw: 0;
+    in property <float> telem-lat: 0;
+    in property <float> telem-lon: 0;
+    in property <string> telem-raw-hex: "";
+
+    in-out property <bool> armed: false;
+    in-out property <bool> aux2: false;
+    in-out property <bool> aux3: false;
+    in-out property <bool> aux4: false;
+    in-out property <bool> aux5: false;
+    in-out property <bool> aux6: false;
+    in-out property <bool> aux7: false;
+    in-out property <bool> aux8: false;
+    in-out property <bool> aux9: false;
+
+    // Callbacks    
+    callback arm-toggled();
+    callback aux2-toggled();
+    callback aux3-toggled();
+    callback aux4-pressed();
+    callback aux4-released();
+    callback aux5-toggled();
+    callback aux6-toggled();
+    callback aux7-toggled();
+    callback aux8-toggled();
+    callback aux9-toggled();
+    callback port-selected(string);
+    callback baud-selected(string);
+    callback reconnect();
+    callback refresh-ports();
+
+    title: "CRSF Control Panel";
+    min-width: 800px;
+    min-height: 600px;
+    background: #1a1a2e;
+
+    VerticalLayout {
+        padding: 15px;
+        spacing: 20px;
+        
+        // === TOP BAR ===
+        HorizontalLayout {
+            spacing: 10px;
+            height: 40px;
+            
+            Text { text: "CRSF Controller"; font-size: 22px; font-weight: 700; color: white; vertical-alignment: center; }
+            Rectangle { horizontal-stretch: 1; }
+            
+            ComboBox {
+                model: root.port-model;
+                width: 150px;
+                selected(value) => { root.port-selected(value); }
+            }
+
+            ComboBox {
+                model: root.baud-model;
+                width: 100px;
+                selected(value) => { root.baud-selected(value); }
+            }
+            
+            CustomButton {
+                text: "🔄";
+                width: 40px;
+                clicked => { root.refresh-ports(); }
+            }
+            
+            CustomButton {
+                text: "Подключить";
+                width: 110px;
+                bg-color: root.port-status == "OK" ? #4CAF50 : #f44336;
+                clicked => { root.reconnect(); }
+            }
+            
+            Text { 
+                text: root.gamepad-name; 
+                color: root.gamepad-name == "Не подключен" ? #f44336 : #4CAF50; 
+                vertical-alignment: center;
+                font-weight: 700;
+            }
+        }
+
+        // === GAMEPAD LAYOUT ===
+        HorizontalLayout {
+            spacing: 40px;
+            alignment: center;
+            
+            // --- LEFT SIDE ---
+            VerticalLayout {
+                spacing: 15px;
+                alignment: center;
+                
+                GridLayout {
+                    spacing: 8px;
+                    Row {
+                        CustomButton {
+                            text: "AUX 2"; height: 40px; width: 100px;
+                            bg-color: root.aux2 ? #4CAF50 : #424242;
+                            clicked => { root.aux2 = !root.aux2; root.aux2-toggled(); }
+                        }
+                        CustomButton {
+                            text: "AUX 3"; height: 40px; width: 100px;
+                            bg-color: root.aux3 ? #4CAF50 : #424242;
+                            clicked => { root.aux3 = !root.aux3; root.aux3-toggled(); }
+                        }
+                    }
+                    Row {
+                        MomentaryButton {
+                            text: "REC"; height: 40px; width: 100px;
+                            active-color: #4CAF50;
+                            pressed => { root.aux4 = true; root.aux4-pressed(); }
+                            released => { root.aux4 = false; root.aux4-released(); }
+                        }
+                        CustomButton {
+                            text: "AUX 5"; height: 40px; width: 100px;
+                            bg-color: root.aux5 ? #4CAF50 : #424242;
+                            clicked => { root.aux5 = !root.aux5; root.aux5-toggled(); }
+                        }
+                    }
+                }
+                
+                DPadWidget {
+                    left: root.roll < -0.05 ? -root.roll : 0;
+                    right: root.roll > 0.05 ? root.roll : 0;
+                    up: root.pitch > 0.05 ? root.pitch : 0;
+                    down: root.pitch < -0.05 ? -root.pitch : 0;
+                }
+                Text { text: "ROLL / PITCH"; color: #888; horizontal-alignment: center; }
+            }
+
+            // --- CENTER: ARM ---
+            VerticalLayout {
+                alignment: center;
+                CustomButton {
+                    text: root.armed ? "ARMED" : "DISARMED";
+                    height: 80px; width: 160px;
+                    bg-color: root.armed ? #f44336 : #424242;
+                    text-color: #fff;
+                    clicked => { root.arm-toggled(); }
+                }
+            }
+            
+            // --- RIGHT SIDE ---
+            VerticalLayout {
+                spacing: 15px;
+                alignment: center;
+                
+                GridLayout {
+                    spacing: 8px;
+                    Row {
+                        CustomButton {
+                            text: "AUX 6"; height: 40px; width: 100px;
+                            bg-color: root.aux6 ? #4CAF50 : #424242;
+                            clicked => { root.aux6 = !root.aux6; root.aux6-toggled(); }
+                        }
+                        CustomButton {
+                            text: "AUX 7"; height: 40px; width: 100px;
+                            bg-color: root.aux7 ? #4CAF50 : #424242;
+                            clicked => { root.aux7 = !root.aux7; root.aux7-toggled(); }
+                        }
+                    }
+                    Row {
+                        CustomButton {
+                            text: "AUX 8"; height: 40px; width: 100px;
+                            bg-color: root.aux8 ? #4CAF50 : #424242;
+                            clicked => { root.aux8 = !root.aux8; root.aux8-toggled(); }
+                        }
+                        CustomButton {
+                            text: "AUX 9"; height: 40px; width: 100px;
+                            bg-color: root.aux9 ? #4CAF50 : #424242;
+                            clicked => { root.aux9 = !root.aux9; root.aux9-toggled(); }
+                        }
+                    }
+                }
+                
+                DPadWidget {
+                    left: root.yaw < -0.05 ? -root.yaw : 0;
+                    right: root.yaw > 0.05 ? root.yaw : 0;
+                    up: root.throttle > 0.05 ? root.throttle : 0;
+                    down: root.throttle < -0.05 ? -root.throttle : 0;
+                }
+                Text { text: "YAW / THROTTLE"; color: #888; horizontal-alignment: center; }
+            }        
+        }
+            
+        // === TELEMETRY ===
+        Rectangle {
+            background: #252540;
+            border-radius: 8px;
+            vertical-stretch: 1;
+            
+            VerticalLayout {
+                padding: 15px;
+                spacing: 10px;
+                
+                Text { text: "📊 Телеметрия"; font-size: 18px; font-weight: 600; color: white; }
+                
+                GridLayout {
+                    spacing: 15px;
+                    Row {
+                        Text { text: "Версия ELRS:"; color: #aaa; }
+                        Text { text: root.telem-version; color: #b39ddb; font-weight: 700; }
+                        Text { text: "Напряжение:"; color: #aaa; }
+                        Text { text: root.telem-voltage + " V"; color: #4fc3f7; font-weight: 700; }
+                        Text { text: "Ток:"; color: #aaa; }
+                        Text { text: root.telem-current + " A"; color: white; }
+                        Text { text: "RSSI:"; color: #aaa; }
+                        Text { 
+                            text: root.telem-rssi + " dBm"; 
+                            color: root.telem-rssi > -60 ? #4CAF50 : root.telem-rssi > -90 ? #FFEB3B : #f44336;
+                        }
+                    }
+                    Row {
+                        Text { text: "Спутники:"; color: #aaa; }
+                        Text { text: root.telem-sats; color: white; }
+                        Text { text: "Высота:"; color: #aaa; }
+                        Text { text: root.telem-alt + " m"; color: white; }
+                        Text { text: "Скорость:"; color: #aaa; }
+                        Text { text: root.telem-speed + " km/h"; color: white; }
+                    }
+                    Row {
+                        Text { text: "Pitch:"; color: #aaa; }
+                        Text { text: root.telem-pitch + "°"; color: white; }
+                        Text { text: "Roll:"; color: #aaa; }
+                        Text { text: root.telem-roll + "°"; color: white; }
+                        Text { text: "Yaw:"; color: #aaa; }
+                        Text { text: root.telem-yaw + "°"; color: white; }
+                    }
+                    Row {
+                        Text { text: "GPS:"; color: #aaa; }
+                        Text { text: root.telem-lat + ", " + root.telem-lon; color: #888; colspan: 7; }
+                    }
+                }
+                
+                Rectangle { vertical-stretch: 1; } // Spacer
+                
+                VerticalLayout {
+                    spacing: 2px;
+                    Text { text: "Сырые данные (HEX):"; color: #aaa; font-size: 12px; }
+                    Text { text: root.telem-raw-hex; color: #666; font-family: "monospace"; font-size: 10px; }
+                }
+            }
+        }
+    }
+}

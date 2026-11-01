@@ -1,0 +1,12 @@
+[package]
+name = "CRSF_client"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+serialport = "4.1"
+gilrs = "0.11.1"
+slint = "1.10"
+
+[build-dependencies]
+slint-build = "1.10"
