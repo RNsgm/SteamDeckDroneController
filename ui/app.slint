@@ -96,6 +96,7 @@ export component Root inherits Window {
     in property<[string]> opts;
     in property<[bool]> aux;
     in property<bool> busy;
+    property<bool> confirm-bench:false;
     in property<bool> controls-enabled;
     in property<bool> armed;
     in property<bool> alert;
@@ -165,21 +166,21 @@ export component Root inherits Window {
             Btn {
                 width:125px;
                 label:root.info[0];
-                enabled:!root.busy;
+                enabled:!root.busy && !root.confirm-bench;
                 hit=> {
                     root.act(0,1);
                 }
             }
             Btn {
                 label:root.info[1];
-                enabled:!root.busy;
+                enabled:!root.busy && !root.confirm-bench;
                 hit=> {
                     root.act(1,1);
                 }
             }
             Btn {
                 label:root.info[2];
-                enabled:!root.busy;
+                enabled:!root.busy && !root.confirm-bench;
                 width:115px;
                 hit=> {
                     root.act(2,1);
@@ -187,7 +188,7 @@ export component Root inherits Window {
             }
             Btn {
                 label:"Обновить";
-                enabled:!root.busy;
+                enabled:!root.busy && !root.confirm-bench;
                 width:108px;
                 hit=> {
                     root.act(3,1);
@@ -195,7 +196,7 @@ export component Root inherits Window {
             }
             Btn {
                 label:root.busy ? "Отключить" : root.controls-enabled ? "Подключить" : "Телеметрия";
-                enabled:!root.armed && !root.settings;
+                enabled:!root.armed && !root.settings && !root.confirm-bench;
                 selected:root.busy;
                 hit=> {
                     keys.focus();
@@ -224,10 +225,16 @@ export component Root inherits Window {
             Btn {
                 label:root.info[18];
                 width:240px;
-                enabled:!root.busy;
+                enabled:!root.busy && !root.confirm-bench;
                 hit=> {
                     root.act(9,1);
                 }
+            }
+            Btn {
+                label:"Стенд";
+                width:100px;
+                enabled:!root.busy && !root.settings && !root.confirm-bench;
+                hit=> {root.confirm-bench=true;}
             }
             Label {
                 text:root.info[3];
@@ -243,7 +250,23 @@ export component Root inherits Window {
             background:#101f2c;
             border-radius:14px;
             vertical-stretch:1;
-            if !root.settings:Rectangle {
+            if root.confirm-bench:VerticalLayout {
+                padding:36px;
+                spacing:14px;
+                Rectangle {}
+                Label {text:"Запустить передачу на " + root.info[1] + " · " + root.info[2] + " бод?";font-size:24px;}
+                Label {text:"Снимите пропеллеры и установите антенну передатчика.";}
+                Label {text:"Проверьте назначение каналов. CH3 и CH5–16 на минимуме, стики по центру.";}
+                Label {text:"Передача 100 Гц продолжится до нажатия «Отключить».";color:#ff986f;}
+                HorizontalLayout {
+                    spacing:18px;
+                    height:54px;
+                    Btn {label:"Отмена";hit=>{root.confirm-bench=false;}}
+                    Btn {label:"Запустить стенд";selected:true;hit=>{root.confirm-bench=false;root.act(4,2);}}
+                }
+                Rectangle {}
+            }
+            if !root.settings && !root.confirm-bench:Rectangle {
                 if root.visible-video:Image {
                     source:root.video;
                     image-fit:contain;
@@ -441,7 +464,7 @@ export component Root inherits Window {
             }
             Btn {
                 label:root.settings ? "Назад" : "Настройки";
-                enabled:!root.busy;
+                enabled:!root.busy && !root.confirm-bench;
                 width:130px;
                 hit=> {
                     root.settings=!root.settings;

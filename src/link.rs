@@ -47,11 +47,13 @@ fn run(state: &Shared, p: &Profile, session: u64) -> Result<(), String> {
     thread::spawn(move || receive(rx, out, stop));
     {
         let mut s = state.lock().unwrap();
-        if !s.requested || s.session != session || (!s.monitor && !s.healthy()) {
+        if !s.requested || s.session != session || (s.mode == Mode::Control && !s.healthy()) {
             return Err("Нет геймпада".into());
         }
         s.live = true;
-        s.status = if s.monitor {
+        s.status = if s.mode == Mode::Bench {
+            "Стенд · фиксированный RC"
+        } else if s.mode == Mode::Passive {
             "Только телеметрия"
         } else {
             "Порт открыт"
@@ -69,7 +71,14 @@ fn transmit(
     tx: &mut impl Write,
     input: mpsc::Receiver<Result<Telemetry, String>>,
 ) -> Result<(), String> {
-    let period = Duration::from_micros(if p.baud == 115200 { 4000 } else { 2000 });
+    let bench = state.lock().unwrap().mode == Mode::Bench;
+    let period = Duration::from_micros(if bench {
+        10000
+    } else if p.baud == 115200 {
+        4000
+    } else {
+        2000
+    });
     let mut last = Instant::now();
     let mut next = last;
     let mut window = last;
@@ -83,12 +92,12 @@ fn transmit(
                 return Ok(());
             }
             // A passive session never reaches either write, even if a gamepad appears.
-            if s.monitor {
+            if s.mode == Mode::Passive {
                 drop(s);
                 match input.recv_timeout(Duration::from_millis(20)) {
                     Ok(result) => {
                         let mut s = state.lock().unwrap();
-                        if !s.requested || s.session != session || !s.monitor {
+                        if !s.requested || s.session != session || s.mode != Mode::Passive {
                             return Ok(());
                         }
                         s.telem = result?;
@@ -99,7 +108,7 @@ fn transmit(
                 continue;
             }
             let now = Instant::now();
-            if !s.healthy() || now.duration_since(last) >= WATCH {
+            if (!bench && !s.healthy()) || now.duration_since(last) >= WATCH {
                 return Err("STOP · задержка ввода или TX".into());
             }
             for _ in 0..16 {
@@ -109,7 +118,11 @@ fn transmit(
                     Err(_) => return Err("RX остановлен".into()),
                 }
             }
-            s.age = s.tick.unwrap().elapsed().as_secs_f32() * 1000.;
+            s.age = if bench {
+                0.
+            } else {
+                s.tick.unwrap().elapsed().as_secs_f32() * 1000.
+            };
             max_gap = max_gap.max(now.duration_since(last).as_secs_f32() * 1000.);
             if window.elapsed() >= Duration::from_secs(1) {
                 s.hz = count as f32 / window.elapsed().as_secs_f32();
@@ -120,8 +133,16 @@ fn transmit(
             }
             last = now;
             (
-                build_crsf_packet(&s.ctrl.channels()),
-                !s.ctrl.armed && s.telem.device.is_empty() && now >= ping_at,
+                if bench {
+                    // Never derive any bench channel from live input or saved profiles.
+                    build_crsf_packet(&[
+                        992, 992, 172, 992, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172,
+                        172,
+                    ])
+                } else {
+                    build_crsf_packet(&s.ctrl.channels())
+                },
+                !bench && !s.ctrl.armed && s.telem.device.is_empty() && now >= ping_at,
             )
         };
         tx.write_all(&packet).map_err(|e| e.to_string())?;
@@ -399,8 +420,8 @@ mod tests {
     #[test]
     fn passive_session_ignores_controls_and_hotplug() {
         let mut s = State::default();
-        s.connect(false);
-        assert!(s.monitor);
+        s.connect(Mode::Control);
+        assert_eq!(s.mode, Mode::Passive);
         s.live = true;
         s.pad = "mock".into();
         s.tick = Some(Instant::now());
@@ -408,8 +429,8 @@ mod tests {
         s.action(0, true);
         s.action(2, true);
         assert!(!s.ctrl.armed && !s.ctrl.aux[0] && !s.rec);
-        s.connect(false);
-        assert!(s.monitor);
+        s.connect(Mode::Control);
+        assert_eq!(s.mode, Mode::Passive);
         let id = s.session;
         let state = Arc::new(Mutex::new(s));
         let (out, input) = mpsc::channel();
@@ -429,8 +450,8 @@ mod tests {
         assert_eq!(s.telem.bytes, 42);
         s.stop("STOP");
         s.tick = Some(Instant::now());
-        s.connect(false);
-        assert!(!s.monitor && !s.ctrl.armed);
+        s.connect(Mode::Control);
+        assert!(s.mode == Mode::Control && !s.ctrl.armed);
     }
     #[cfg(target_os = "linux")]
     #[test]
@@ -442,7 +463,7 @@ mod tests {
         let (out, input) = mpsc::sync_channel(16);
         let (end, stop) = mpsc::channel();
         let mut s = State::default();
-        s.connect(false);
+        s.connect(Mode::Control);
         s.live = true;
         let id = s.session;
         let state = Arc::new(Mutex::new(s));
@@ -470,5 +491,43 @@ mod tests {
         worker.join().unwrap().unwrap();
         drop(end);
         reader.join().unwrap();
+    }
+
+    #[test]
+    fn bench_ignores_all_live_channels() {
+        let mut s = State::default();
+        s.connect(Mode::Bench);
+        s.live = true;
+        s.pad = "mock".into();
+        s.tick = Some(Instant::now());
+        assert!(!s.controls_enabled());
+        s.action(0, true);
+        assert!(!s.ctrl.aux[0]);
+        s.ctrl.armed = true;
+        s.ctrl.throttle = 1.;
+        s.ctrl.aux = [true; 8];
+        s.ctrl.sticks = [1.; 3];
+        s.tick = None;
+        let id = s.session;
+        let state = Arc::new(Mutex::new(s));
+        struct Capture(Shared, Vec<u8>);
+        impl Write for Capture {
+            fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+                self.1.extend_from_slice(data);
+                self.0.lock().unwrap().stop("done");
+                Ok(data.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut capture = Capture(state.clone(), Vec::new());
+        let (_out, input) = mpsc::channel();
+        transmit(&state, &Profile::default(), id, &mut capture, input).unwrap();
+        let mut expected = [172; 16];
+        for i in [0, 1, 3] {
+            expected[i] = 992;
+        }
+        assert_eq!(capture.1, build_crsf_packet(&expected));
     }
 }

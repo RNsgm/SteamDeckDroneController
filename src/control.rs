@@ -140,6 +140,14 @@ impl Control {
         }
     }
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mode {
+    #[default]
+    Control,
+    Passive,
+    Bench,
+}
+
 #[derive(Default, Clone)]
 pub struct State {
     pub cfg: Profile,
@@ -152,7 +160,7 @@ pub struct State {
     pub raw: [f32; 4],
     pub tick: Option<Instant>,
     pub requested: bool,
-    pub monitor: bool,
+    pub mode: Mode,
     pub live: bool,
     pub status: String,
     pub hz: f32,
@@ -166,13 +174,17 @@ pub struct State {
 }
 impl State {
     pub fn controls_enabled(&self) -> bool {
-        !self.monitor && self.healthy()
+        self.mode == Mode::Control && self.healthy()
     }
-    pub fn connect(&mut self, monitor: bool) {
+    pub fn connect(&mut self, mode: Mode) {
         if self.requested {
             return;
         }
-        self.monitor = monitor || !self.healthy();
+        self.mode = if mode == Mode::Control && !self.healthy() {
+            Mode::Passive
+        } else {
+            mode
+        };
         self.ctrl = Default::default();
         self.rec = false;
         self.keys = [false; 4];
@@ -185,7 +197,7 @@ impl State {
     }
     pub fn stop(&mut self, msg: &str) {
         self.requested = false;
-        self.monitor = false;
+        self.mode = Mode::Control;
         self.keys = [false; 4];
         self.live = false;
         self.ctrl = Control::default();
@@ -201,7 +213,7 @@ impl State {
                 .is_some_and(|t| t.elapsed() < Duration::from_millis(100))
     }
     pub fn warning(&self) -> &'static str {
-        if !self.live || self.monitor {
+        if !self.live || self.mode != Mode::Control {
             return "";
         }
         if !self.telem.ready() {

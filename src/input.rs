@@ -1,4 +1,4 @@
-use crate::Shared;
+use crate::{Shared, control::Mode};
 use gilrs::{Axis, Button::*, Gilrs, ff::*};
 use std::{
     thread,
@@ -41,7 +41,7 @@ pub fn poll(state: Shared) {
         let elapsed = now.duration_since(last);
         last = now;
         if found.is_none() || lost || elapsed >= Duration::from_millis(100) {
-            if s.requested && !s.monitor {
+            if s.requested && s.mode == Mode::Control {
                 s.stop("STOP · потеря ввода");
             }
             s.pad.clear();
@@ -62,7 +62,7 @@ pub fn poll(state: Shared) {
             s.pad = format!("#{} {}", id, pad.name());
         }
         s.tick = Some(now);
-        if s.monitor {
+        if s.mode != Mode::Control {
             prev = [true; 8];
             continue;
         }

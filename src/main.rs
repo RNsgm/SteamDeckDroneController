@@ -204,7 +204,12 @@ fn show(ui: &Root, s: &State, v: &mut video::Video) {
         } else {
             warn.into()
         },
-        if s.monitor {
+        if s.mode == Mode::Bench {
+            format!(
+                "TX {:.0} Гц   ·   RX {} байт   ·   ARM выкл.",
+                s.hz, t.bytes
+            )
+        } else if s.mode == Mode::Passive {
             format!("RX {} байт   ·   TX выключен", t.bytes)
         } else {
             format!(
@@ -279,7 +284,7 @@ fn show(ui: &Root, s: &State, v: &mut video::Video) {
             c.throttle * 100.,
             c.sticks[2] * 100.
         ),
-        if s.monitor {
+        if s.mode != Mode::Control {
             "Для управления переподключитесь".into()
         } else if !s.healthy() {
             "Нужен геймпад".into()
@@ -425,15 +430,21 @@ fn main() -> Result<(), slint::PlatformError> {
                 if preview {
                     return;
                 }
-                let monitor = d == 0 || !s.healthy();
+                let mode = if d == 2 {
+                    Mode::Bench
+                } else if d == 0 || !s.healthy() {
+                    Mode::Passive
+                } else {
+                    Mode::Control
+                };
                 if !list.contains(&s.cfg.port) {
                     s.status = "Выберите доступный порт".into();
-                } else if !monitor
+                } else if mode == Mode::Control
                     && (s.cfg.axes[0] == s.cfg.axes[1] || s.cfg.axes[..2].contains(&s.cfg.axes[2]))
                 {
                     s.status = "Назначьте разные оси".into();
                 } else {
-                    s.connect(monitor);
+                    s.connect(mode);
                 }
             }
             9 => {
