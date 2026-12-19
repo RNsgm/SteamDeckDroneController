@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pilot / CRSF · Журнал</title>
+<style>
+*{box-sizing:border-box}body{color:#e4edf5;background:#09121c;font:16px system-ui;margin:0}
+main{width:min(1100px,96%);margin:32px auto}h1{font-size:26px}span,b{color:#58e5be}
+header,section{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+header{justify-content:space-between}article,figure{padding:16px;background:#10202e;border-radius:12px;margin:12px 0}
+article{flex:1;min-width:145px}b{display:block;font-size:23px;margin-top:8px}
+input::file-selector-button,select{background:#203849;color:white;border:0;border-radius:8px;padding:12px;font:inherit}
+canvas{display:block;width:100%;height:280px}input[type=range]{width:100%;accent-color:#58e5be}
+p,output{color:#b4cde1;line-height:1.6}#error{color:#ff986f}select{max-width:100%}
+</style>
+<main>
+<header><h1><span>PILOT / CRSF</span>　Журнал</h1><input id="file" type="file" accept=".csv" aria-label="Открыть журнал"></header>
+<p id="message">Откройте CSV из папки DeckCRSF/logs. Данные обрабатываются в браузере и остаются на устройстве.</p>
+<p id="error" role="alert"></p>
+<div id="session" hidden>
+<section id="cards"></section>
+<figure>
+<select id="field" aria-label="Показатель"></select>
+<canvas id="chart"></canvas>
+<input type="range" min="0" value="0" id="cursor" aria-label="Момент записи">
+<output id="details"></output>
+</figure>
+<p>ARM в журнале показывает команду CH5. Пропуски на графике означают отсутствие актуальных измерений. Время указано от начала записи.</p>
+</div>
+</main>
+<script>
+const el=id=>document.getElementById(id)
+const labels={throttle:'Газ · CRSF',roll:'Крен · CRSF',pitch:'Тангаж · CRSF',yaw:'Рыскание · CRSF',volts:'Напряжение · В',amps:'Ток · А',mah:'Расход · мАч',lq:'LQ · %',rssi:'RSSI · дБм',snr:'SNR · дБ',alt_m:'GPS · м',kmh:'Скорость · км/ч',sats:'Спутники',climb:'Вариометр · м/с',fc_pitch:'Тангаж FC · °',fc_roll:'Крен FC · °',fc_yaw:'Рыскание FC · °',hz:'Частота · Гц',max_gap_ms:'Макс. интервал TX · мс',input_age_ms:'Возраст ввода · мс',crc_errors:'Ошибки CRC'}
+for(let i=2;i<=9;i++)labels['aux'+i]='AUX '+i
+for(const [key,title] of Object.entries(labels))el('field').add(new Option(title,key))
+let rows=[],duration=0
+function parse(text){
+ const [header,...lines]=text.trim().split(/\r?\n/)
+ const names=header.split(',')
+ if(!['unix_ms','arm_command','throttle','lq','hz'].every(k=>names.includes(k)))throw Error('Выберите CSV из Pilot / CRSF.')
+ const data=lines.map(line=>{
+ const cells=line.split(',')
+ if(cells.length!==names.length)throw Error('В журнале есть неполная строка.')
+ const item=Object.create(null)
+ names.forEach((k,i)=>{item[k]=['mode','arm_command'].includes(k)?cells[i]:cells[i]===''?NaN:Number(cells[i])})
+ if(!Number.isFinite(item.unix_ms))throw Error('Некорректное время записи.')
+ return item
+ })
+ if(!data.length)throw Error('В журнале нет измерений.')
+ return data
+}
+function extent(data,key){
+ let min=Infinity,max=-Infinity
+ for(const r of data)if(Number.isFinite(r[key])){min=Math.min(r[key],min);max=Math.max(r[key],max)}
+ return [min,max]
+}
+function value(n){return Number.isFinite(n)?Number(n.toFixed(2)):'—'}
+function render(){
+ if(!rows.length)return
+ const c=el('chart'),ctx=c.getContext('2d'),dpr=window.devicePixelRatio||1,w=c.clientWidth,h=c.clientHeight
+ c.width=w*dpr;c.height=h*dpr;ctx.scale(dpr,dpr);ctx.font='13px system-ui'
+ const key=el('field').value,index=Number(el('cursor').value),r=rows[index]
+ const time=row=>(row.unix_ms-rows[0].unix_ms)/1000
+ const x=row=>72+time(row)/Math.max(duration,0.1)*(w-94)
+ let [lo,hi]=extent(rows,key)
+ if(lo===hi){lo-=1;hi+=1}
+ const y=v=>h-32-(v-lo)/(hi-lo)*(h-60)
+ ctx.fillStyle='#b4cde1'
+ if(!Number.isFinite(lo))ctx.fillText('Нет данных',30,60)
+ else{
+ for(let i=0;i<5;i++){
+ const v=lo+(hi-lo)*i/4
+ ctx.fillText(value(v),4,y(v)+4);ctx.fillStyle='#284253';ctx.fillRect(72,y(v),w-94,1);ctx.fillStyle='#b4cde1'
+ }
+ let prev=null;ctx.strokeStyle='#58e5be';ctx.lineWidth=2;ctx.beginPath()
+ for(const row of rows){
+ if(!Number.isFinite(row[key])){prev=null;continue}
+ if(!prev||row.unix_ms-prev.unix_ms>500)ctx.moveTo(x(row),y(row[key]))
+ else ctx.lineTo(x(row),y(row[key]))
+ prev=row
+ }
+ ctx.stroke();ctx.fillRect(x(r),20,1,h-45)
+ if(Number.isFinite(r[key])){ctx.beginPath();ctx.arc(x(r),y(r[key]),4,0,Math.PI*2);ctx.fill()}
+ ctx.fillText('0 с',72,h-6);ctx.textAlign='right';ctx.fillText(value(duration)+' с',w-22,h-6)
+ }
+ el('details').textContent=[time(r).toFixed(1)+' с',labels[key]+'  '+value(r[key]),r.arm_command==='true'?'CH5 ARM':'CH5 DISARM',r.mode||'Режим —','LQ '+value(r.lq)+'%','GPS '+(Number.isFinite(r.lat)&&Number.isFinite(r.lon)?r.lat.toFixed(6)+', '+r.lon.toFixed(6):'—')].join('   ·   ')
+}
+el('file').onchange=async e=>{
+ const file=e.target.files[0];if(!file)return
+ el('error').textContent='';el('session').hidden=true
+ try{
+ rows=parse(await file.text())
+ duration=(rows.at(-1).unix_ms-rows[0].unix_ms)/1000
+ el('message').textContent=new Date(rows[0].unix_ms).toLocaleString('ru-RU')+'  ·  '+rows.length+' отсчётов'
+ el('cards').replaceChildren()
+ for(const [name,n] of [['Время, с',duration],['Мин. В',extent(rows,'volts')[0]],['Мин. LQ, %',extent(rows,'lq')[0]],['Пауза TX, мс',extent(rows,'max_gap_ms')[1]],['Ошибки CRC',extent(rows,'crc_errors')[1]]]){
+ const a=document.createElement('article'),b=document.createElement('b');a.textContent=name;b.textContent=value(n);a.append(b);el('cards').append(a)
+ }
+ el('cursor').max=rows.length-1;el('cursor').value=0;el('session').hidden=false;render()
+ }catch(err){rows=[];el('error').textContent=err.message}
+}
+el('field').onchange=el('cursor').oninput=render;window.addEventListener('resize',render)
+</script>
+</html>

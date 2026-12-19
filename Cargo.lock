@@ -7,6 +7,8 @@ name = "CRSF_client"
 version = "0.1.0"
 dependencies = [
  "gilrs",
+ "serde",
+ "serde_json",
  "serialport",
  "slint",
  "slint-build",

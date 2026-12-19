@@ -1,435 +1,467 @@
-// === Custom Button Component ===
-component CustomButton {
-    in property <string> text: "";
-    in property <color> bg-color: #424242;
-    in property <color> text-color: #fff;
-    
-    callback clicked();
-    
-    Rectangle {
-        width: root.width;
-        height: root.height;
-        background: touch.pressed ? bg-color.darker(20%) : bg-color;
-        border-radius: 4px;
-        
-        Text {
-            text: root.text;
-            color: root.text-color;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
-        
-        touch := TouchArea {
-            clicked => { root.clicked(); }
+import {
+    LineEdit
+}
+from "std-widgets.slint";
+component Label inherits Text {
+    color:#e7edf7;
+    font-size:17px;
+    vertical-alignment:center;
+    overflow:elide;
+}
+component Btn inherits Rectangle {
+    in property<string> label;
+    in property<bool> selected;
+    in property<bool> enabled:true;
+    callback hit();
+    min-height:46px;
+    min-width:42px;
+    border-radius:9px;
+    background:!enabled ? #15212b : area.pressed ? #336880 : selected ? #157268 : #223546;
+    Label {
+        text:root.label;
+        color:root.enabled ? white : #758696;
+        horizontal-alignment:center;
+        font-size:16px;
+    }
+    area:=TouchArea {
+        enabled:root.enabled;
+        clicked=> {
+            root.hit();
         }
     }
 }
-
-// === Momentary Button (for AUX4) ===
-component MomentaryButton {
-    in property <string> text: "";
-    in property <color> active-color: #2196F3;
-    
-    callback pressed();
-    callback released();
-    
+component Stick inherits Rectangle {
+    in property<float> sx;
+    in property<float> sy;
+    width:138px;
+    height:138px;
+    border-radius:69px;
+    background:#10202eee;
+    border-width:2px;
+    border-color:#416070;
     Rectangle {
-        width: root.width;
-        height: root.height;
-        background: touch.pressed ? active-color : #424242;
-        border-radius: 4px;
-        
-        Text {
-            text: root.text;
-            color: touch.pressed ? #fff : #ccc;
-            horizontal-alignment: center;
-            vertical-alignment: center;
+        height:1px;
+        background:#527387;
+    }
+    Rectangle {
+        width:1px;
+        background:#527387;
+    }
+    Rectangle {
+        width:18px;
+        height:18px;
+        border-radius:9px;
+        background:#58e5be;
+        x:60px + root.sx * 56px;
+        y:60px - root.sy * 56px;
+    }
+}
+component Adjust inherits Rectangle {
+    in property<string> label;
+    callback change(int);
+    background:#132430;
+    border-radius:10px;
+    HorizontalLayout {
+        padding:6px;
+        spacing:6px;
+        Btn {
+            label:"−";
+            width:62px;
+            hit=> {
+                root.change(-1);
+            }
         }
-        
-        touch := TouchArea {
-            pointer-event(event) => {
-                if (event.kind == PointerEventKind.down) { root.pressed(); }
-                if (event.kind == PointerEventKind.up) { root.released(); }
+        Label {
+            text:root.label;
+            horizontal-alignment:center;
+        }
+        Btn {
+            label:"+";
+            width:62px;
+            hit=> {
+                root.change(1);
             }
         }
     }
 }
-
-// === DPad Widget ===
-component DPadWidget {
-    in property <float> left: 0;
-    in property <float> right: 0;
-    in property <float> up: 0;
-    in property <float> down: 0;
-    
-    width: 120px;
-    height: 120px;
-    
-    Rectangle {
-        width: 100%;
-        height: 100%;
-        background: #333;
-        border-radius: 8px;
-        
-        // Center (deadzone)
-        Rectangle {
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-            width: 30px;
-            height: 30px;
-            background: #555;
-            border-radius: 15px;
-        }
-        
-        // Left indicator
-        Rectangle {
-            x: 10px;
-            y: (parent.height - self.height) / 2;
-            width: 40px * left;
-            height: 16px;
-            background: rgba(255, 100, 0, left * 0.8 + 0.2);
-            border-radius: 4px;
-        }
-        
-        // Right indicator
-        Rectangle {
-            x: parent.width - 10px - self.width;
-            y: (parent.height - self.height) / 2;
-            width: 40px * right;
-            height: 16px;
-            background: rgba(255, 100, 0, right * 0.8 + 0.2);
-            border-radius: 4px;
-        }
-        
-        // Up indicator
-        Rectangle {
-            x: (parent.width - self.width) / 2;
-            y: 10px;
-            width: 16px;
-            height: 40px * up;
-            background: rgba(255, 100, 0, up * 0.8 + 0.2);
-            border-radius: 4px;
-        }
-        
-        // Down indicator
-        Rectangle {
-            x: (parent.width - self.width) / 2;
-            y: parent.height - 10px - self.height;
-            width: 16px;
-            height: 40px * down;
-            background: rgba(255, 100, 0, down * 0.8 + 0.2);
-            border-radius: 4px;
-        }
-    }
-}
-
-// === Simple ComboBox ===
-component ComboBox {
-    in property <[string]> model: [];
-    callback selected(string);
-    
-    property <int> current-index: 0;
-    
-    Rectangle {
-        width: root.width;
-        height: root.height;
-        background: #333;
-        border-radius: 4px;
-        border-width: 1px;
-        border-color: #555;
-        
-        HorizontalLayout {
-            padding: 8px;
-            alignment: space-between;
-            
-            Text {
-                text: root.model.length > 0 ? root.model[root.current-index] : "--";
-                color: #fff;
-                vertical-alignment: center;
-            }
-            
-            Text {
-                text: "▼";
-                color: #888;
-                vertical-alignment: center;
-            }
-        }
-        
-        TouchArea {
-            clicked => {
-                if (root.model.length > 0) {
-                    root.current-index = Math.mod(root.current-index + 1, root.model.length);
-                    root.selected(root.model[root.current-index]);
-                }
-            }
-        }
-    }
-}
-
-// === MAIN WINDOW ===
 export component Root inherits Window {
-    // Properties
-    in property <string> gamepad-name: "Не подключен";
-    in property <string> port-status: "Ожидание...";
-    in property <[string]> port-model: [];
-    in property <[string]> baud-model: ["115200", "420000", "921600", "3750000"];
-    in property <string> selected-port: "";
-    in property <string> selected-baud: "921600";
-    in property <float> roll: 0;
-    in property <float> pitch: 0;
-    in property <float> yaw: 0;
-    in property <float> throttle: 0;
-    
-    // Telemetry properties
-    in property <string> telem-version: "---";
-    in property <float> telem-voltage: 0;
-    in property <float> telem-current: 0;
-    in property <int> telem-sats: 0;
-    in property <float> telem-alt: 0;
-    in property <float> telem-speed: 0;
-    in property <float> telem-rssi: 0;
-    in property <float> telem-pitch: 0;
-    in property <float> telem-roll: 0;
-    in property <float> telem-yaw: 0;
-    in property <float> telem-lat: 0;
-    in property <float> telem-lon: 0;
-    in property <string> telem-raw-hex: "";
-
-    in-out property <bool> armed: false;
-    in-out property <bool> aux2: false;
-    in-out property <bool> aux3: false;
-    in-out property <bool> aux4: false;
-    in-out property <bool> aux5: false;
-    in-out property <bool> aux6: false;
-    in-out property <bool> aux7: false;
-    in-out property <bool> aux8: false;
-    in-out property <bool> aux9: false;
-
-    // Callbacks    
-    callback arm-toggled();
-    callback aux2-toggled();
-    callback aux3-toggled();
-    callback aux4-pressed();
-    callback aux4-released();
-    callback aux5-toggled();
-    callback aux6-toggled();
-    callback aux7-toggled();
-    callback aux8-toggled();
-    callback aux9-toggled();
-    callback port-selected(string);
-    callback baud-selected(string);
-    callback reconnect();
-    callback refresh-ports();
-
-    title: "CRSF Control Panel";
-    min-width: 800px;
-    min-height: 600px;
-    background: #1a1a2e;
-
+    title:"Pilot  /  CRSF";
+    preferred-width:1280px;
+    preferred-height:800px;
+    min-width:960px;
+    min-height:650px;
+    background:#09121c;
+    default-font-size:17px;
+    in property<[string]> info;
+    in property<[string]> opts;
+    in property<[bool]> aux;
+    in property<bool> busy;
+    in property<bool> armed;
+    in property<bool> alert;
+    in property<float> roll;
+    in property<float> pitch;
+    in property<float> yaw;
+    in property<float> throttle;
+    in property<image> video;
+    in property<bool> visible-video;
+    in-out property<bool> settings:false;
+    in-out property<string> camera;
+    callback act(int,int);
+    callback rear(int,bool);
+    keys:=FocusScope {
+        key-pressed(e)=> {
+            if(e.text==Key.F13 || e.text==Key.F1) {
+                root.rear(0,true);
+                return accept;
+            }
+            if(e.text==Key.F14 || e.text==Key.F2) {
+                root.rear(1,true);
+                return accept;
+            }
+            if(e.text==Key.F15 || e.text==Key.F3) {
+                root.rear(2,true);
+                return accept;
+            }
+            if(e.text==Key.F16 || e.text==Key.F4) {
+                root.rear(3,true);
+                return accept;
+            }
+            return reject;
+        }
+        key-released(e)=> {
+            if(e.text==Key.F13 || e.text==Key.F1) {
+                root.rear(0,false);
+                return accept;
+            }
+            if(e.text==Key.F14 || e.text==Key.F2) {
+                root.rear(1,false);
+                return accept;
+            }
+            if(e.text==Key.F15 || e.text==Key.F3) {
+                root.rear(2,false);
+                return accept;
+            }
+            if(e.text==Key.F16 || e.text==Key.F4) {
+                root.rear(3,false);
+                return accept;
+            }
+            return reject;
+        }
+    }
+    forward-focus:keys;
     VerticalLayout {
-        padding: 15px;
-        spacing: 20px;
-        
-        // === TOP BAR ===
+        padding:16px;
+        spacing:10px;
         HorizontalLayout {
-            spacing: 10px;
-            height: 40px;
-            
-            Text { text: "CRSF Controller"; font-size: 22px; font-weight: 700; color: white; vertical-alignment: center; }
-            Rectangle { horizontal-stretch: 1; }
-            
-            ComboBox {
-                model: root.port-model;
-                width: 150px;
-                selected(value) => { root.port-selected(value); }
+            height:50px;
+            spacing:8px;
+            Label {
+                text:"PILOT  /  CRSF";
+                font-weight:800;
+                color:#58e5be;
+                width:145px;
             }
-
-            ComboBox {
-                model: root.baud-model;
-                width: 100px;
-                selected(value) => { root.baud-selected(value); }
+            Btn {
+                width:125px;
+                label:root.info[0];
+                enabled:!root.busy;
+                hit=> {
+                    root.act(0,1);
+                }
             }
-            
-            CustomButton {
-                text: "🔄";
-                width: 40px;
-                clicked => { root.refresh-ports(); }
+            Btn {
+                label:root.info[1];
+                enabled:!root.busy;
+                hit=> {
+                    root.act(1,1);
+                }
             }
-            
-            CustomButton {
-                text: "Подключить";
-                width: 110px;
-                bg-color: root.port-status == "OK" ? #4CAF50 : #f44336;
-                clicked => { root.reconnect(); }
+            Btn {
+                label:root.info[2];
+                enabled:!root.busy;
+                width:115px;
+                hit=> {
+                    root.act(2,1);
+                }
             }
-            
-            Text { 
-                text: root.gamepad-name; 
-                color: root.gamepad-name == "Не подключен" ? #f44336 : #4CAF50; 
-                vertical-alignment: center;
-                font-weight: 700;
+            Btn {
+                label:"Обновить";
+                enabled:!root.busy;
+                width:108px;
+                hit=> {
+                    root.act(3,1);
+                }
+            }
+            Btn {
+                label:root.busy ? "Отключить" : "Подключить";
+                enabled:!root.armed && !root.settings;
+                selected:root.busy;
+                hit=> {
+                    keys.focus();
+                    root.act(4,1);
+                }
+            }
+            Btn {
+                label:"Видео";
+                width:90px;
+                selected:root.visible-video;
+                hit=> {
+                    root.act(5,1);
+                }
+            }
+            Btn {
+                label:"Экран";
+                width:78px;
+                hit=> {
+                    root.act(6,1);
+                }
             }
         }
-
-        // === GAMEPAD LAYOUT ===
         HorizontalLayout {
-            spacing: 40px;
-            alignment: center;
-            
-            // --- LEFT SIDE ---
-            VerticalLayout {
-                spacing: 15px;
-                alignment: center;
-                
-                GridLayout {
-                    spacing: 8px;
-                    Row {
-                        CustomButton {
-                            text: "AUX 2"; height: 40px; width: 100px;
-                            bg-color: root.aux2 ? #4CAF50 : #424242;
-                            clicked => { root.aux2 = !root.aux2; root.aux2-toggled(); }
-                        }
-                        CustomButton {
-                            text: "AUX 3"; height: 40px; width: 100px;
-                            bg-color: root.aux3 ? #4CAF50 : #424242;
-                            clicked => { root.aux3 = !root.aux3; root.aux3-toggled(); }
-                        }
-                    }
-                    Row {
-                        MomentaryButton {
-                            text: "REC"; height: 40px; width: 100px;
-                            active-color: #4CAF50;
-                            pressed => { root.aux4 = true; root.aux4-pressed(); }
-                            released => { root.aux4 = false; root.aux4-released(); }
-                        }
-                        CustomButton {
-                            text: "AUX 5"; height: 40px; width: 100px;
-                            bg-color: root.aux5 ? #4CAF50 : #424242;
-                            clicked => { root.aux5 = !root.aux5; root.aux5-toggled(); }
-                        }
-                    }
-                }
-                
-                DPadWidget {
-                    left: root.roll < -0.05 ? -root.roll : 0;
-                    right: root.roll > 0.05 ? root.roll : 0;
-                    up: root.pitch > 0.05 ? root.pitch : 0;
-                    down: root.pitch < -0.05 ? -root.pitch : 0;
-                }
-                Text { text: "ROLL / PITCH"; color: #888; horizontal-alignment: center; }
-            }
-
-            // --- CENTER: ARM ---
-            VerticalLayout {
-                alignment: center;
-                CustomButton {
-                    text: root.armed ? "ARMED" : "DISARMED";
-                    height: 80px; width: 160px;
-                    bg-color: root.armed ? #f44336 : #424242;
-                    text-color: #fff;
-                    clicked => { root.arm-toggled(); }
+            height:46px;
+            spacing:14px;
+            Btn {
+                label:root.info[18];
+                width:240px;
+                enabled:!root.busy;
+                hit=> {
+                    root.act(9,1);
                 }
             }
-            
-            // --- RIGHT SIDE ---
-            VerticalLayout {
-                spacing: 15px;
-                alignment: center;
-                
-                GridLayout {
-                    spacing: 8px;
-                    Row {
-                        CustomButton {
-                            text: "AUX 6"; height: 40px; width: 100px;
-                            bg-color: root.aux6 ? #4CAF50 : #424242;
-                            clicked => { root.aux6 = !root.aux6; root.aux6-toggled(); }
-                        }
-                        CustomButton {
-                            text: "AUX 7"; height: 40px; width: 100px;
-                            bg-color: root.aux7 ? #4CAF50 : #424242;
-                            clicked => { root.aux7 = !root.aux7; root.aux7-toggled(); }
-                        }
-                    }
-                    Row {
-                        CustomButton {
-                            text: "AUX 8"; height: 40px; width: 100px;
-                            bg-color: root.aux8 ? #4CAF50 : #424242;
-                            clicked => { root.aux8 = !root.aux8; root.aux8-toggled(); }
-                        }
-                        CustomButton {
-                            text: "AUX 9"; height: 40px; width: 100px;
-                            bg-color: root.aux9 ? #4CAF50 : #424242;
-                            clicked => { root.aux9 = !root.aux9; root.aux9-toggled(); }
-                        }
-                    }
-                }
-                
-                DPadWidget {
-                    left: root.yaw < -0.05 ? -root.yaw : 0;
-                    right: root.yaw > 0.05 ? root.yaw : 0;
-                    up: root.throttle > 0.05 ? root.throttle : 0;
-                    down: root.throttle < -0.05 ? -root.throttle : 0;
-                }
-                Text { text: "YAW / THROTTLE"; color: #888; horizontal-alignment: center; }
-            }        
+            Label {
+                text:root.info[3];
+                color:root.alert ? #ff986f : #58e5be;
+                horizontal-stretch:2;
+            }
+            Label {
+                text:root.info[4];
+                horizontal-alignment:right;
+            }
         }
-            
-        // === TELEMETRY ===
         Rectangle {
-            background: #252540;
-            border-radius: 8px;
-            vertical-stretch: 1;
-            
-            VerticalLayout {
-                padding: 15px;
-                spacing: 10px;
-                
-                Text { text: "📊 Телеметрия"; font-size: 18px; font-weight: 600; color: white; }
-                
-                GridLayout {
-                    spacing: 15px;
-                    Row {
-                        Text { text: "Версия ELRS:"; color: #aaa; }
-                        Text { text: root.telem-version; color: #b39ddb; font-weight: 700; }
-                        Text { text: "Напряжение:"; color: #aaa; }
-                        Text { text: root.telem-voltage + " V"; color: #4fc3f7; font-weight: 700; }
-                        Text { text: "Ток:"; color: #aaa; }
-                        Text { text: root.telem-current + " A"; color: white; }
-                        Text { text: "RSSI:"; color: #aaa; }
-                        Text { 
-                            text: root.telem-rssi + " dBm"; 
-                            color: root.telem-rssi > -60 ? #4CAF50 : root.telem-rssi > -90 ? #FFEB3B : #f44336;
+            background:#101f2c;
+            border-radius:14px;
+            vertical-stretch:1;
+            if !root.settings:Rectangle {
+                if root.visible-video:Image {
+                    source:root.video;
+                    image-fit:contain;
+                }
+                if !root.visible-video:Label {
+                    text:root.info[5];
+                    horizontal-alignment:center;
+                    color:#86a8bd;
+                    font-size:24px;
+                }
+                VerticalLayout {
+                    padding:12px;
+                    spacing:8px;
+                    Rectangle {
+                        height:74px;
+                        background:#07131fee;
+                        border-radius:9px;
+                        VerticalLayout {
+                            padding:9px;
+                            HorizontalLayout {
+                                for line in [6,7,8]:Label {
+                                    text:root.info[line];
+                                    horizontal-alignment:center;
+                                    font-weight:700;
+                                }
+                            }
+                            HorizontalLayout {
+                                for line in [9,10,11]:Label {
+                                    text:root.info[line];
+                                    horizontal-alignment:center;
+                                    color:#bed3e3;
+                                }
+                            }
                         }
                     }
-                    Row {
-                        Text { text: "Спутники:"; color: #aaa; }
-                        Text { text: root.telem-sats; color: white; }
-                        Text { text: "Высота:"; color: #aaa; }
-                        Text { text: root.telem-alt + " m"; color: white; }
-                        Text { text: "Скорость:"; color: #aaa; }
-                        Text { text: root.telem-speed + " km/h"; color: white; }
+                    Rectangle {
+                        vertical-stretch:1;
                     }
-                    Row {
-                        Text { text: "Pitch:"; color: #aaa; }
-                        Text { text: root.telem-pitch + "°"; color: white; }
-                        Text { text: "Roll:"; color: #aaa; }
-                        Text { text: root.telem-roll + "°"; color: white; }
-                        Text { text: "Yaw:"; color: #aaa; }
-                        Text { text: root.telem-yaw + "°"; color: white; }
-                    }
-                    Row {
-                        Text { text: "GPS:"; color: #aaa; }
-                        Text { text: root.telem-lat + ", " + root.telem-lon; color: #888; colspan: 7; }
+                    HorizontalLayout {
+                        spacing:12px;
+                        Stick {
+                            sx:root.roll;
+                            sy:root.pitch;
+                        }
+                        Rectangle {
+                            horizontal-stretch:1;
+                        }
+                        Rectangle {
+                            width:310px;
+                            height:100px;
+                            border-radius:12px;
+                            background:#07131fee;
+                            VerticalLayout {
+                                padding:8px;
+                                Label {
+                                    text:root.info[12];
+                                    horizontal-alignment:center;
+                                    color:root.armed ? #ff936f : #58e5be;
+                                    font-weight:800;
+                                }
+                                Label {
+                                    text:root.info[13];
+                                    horizontal-alignment:center;
+                                }
+                                Label {
+                                    text:root.info[14];
+                                    horizontal-alignment:center;
+                                    color:#a6c4d6;
+                                    font-size:14px;
+                                }
+                            }
+                        }
+                        Rectangle {
+                            horizontal-stretch:1;
+                        }
+                        Stick {
+                            sx:root.yaw;
+                            sy:root.throttle * 2 - 1;
+                        }
                     }
                 }
-                
-                Rectangle { vertical-stretch: 1; } // Spacer
-                
-                VerticalLayout {
-                    spacing: 2px;
-                    Text { text: "Сырые данные (HEX):"; color: #aaa; font-size: 12px; }
-                    Text { text: root.telem-raw-hex; color: #666; font-family: "monospace"; font-size: 10px; }
+            }
+            if root.settings:VerticalLayout {
+                padding:12px;
+                spacing:8px;
+                HorizontalLayout {
+                    spacing:8px;
+                    for idx in [0,1,2]:Adjust {
+                        label:root.opts[idx];
+                        change(d)=> {
+                            root.act(20+idx,d);
+                        }
+                    }
                 }
+                HorizontalLayout {
+                    spacing:8px;
+                    for idx in [3,4,5]:Adjust {
+                        label:root.opts[idx];
+                        change(d)=> {
+                            root.act(20+idx,d);
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing:8px;
+                    for idx in [6,7,8]:Btn {
+                        label:root.opts[idx];
+                        hit=> {
+                            root.act(20+idx,1);
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing:8px;
+                    for idx in [9,10,11,12]:Btn {
+                        label:root.opts[idx];
+                        hit=> {
+                            root.act(20+idx,1);
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing:8px;
+                    for idx in [13,14,15,16]:Btn {
+                        label:root.opts[idx];
+                        hit=> {
+                            root.act(20+idx,1);
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing:8px;
+                    Btn {
+                        width:172px;
+                        label:root.opts[17];
+                        hit=> {
+                            root.act(39,1);
+                        }
+                    }
+                    Label {
+                        text:"UVC";
+                        width:56px;
+                    }
+                    LineEdit {
+                        text<=>root.camera;
+                        placeholder-text:"/dev/video0 или имя камеры Windows";
+                    }
+                    Btn {
+                        width:125px;
+                        label:root.info[15];
+                        hit=> {
+                            root.act(37,1);
+                        }
+                    }
+                    Btn {
+                        width:132px;
+                        label:"Сохранить";
+                        selected:true;
+                        hit=> {
+                            root.act(38,1);
+                        }
+                    }
+                }
+                Label {
+                    text:"Калибровка • Отпустите стики, нажмите «Центр», опишите полные круги и нажмите «Готово».";
+                    color:#bed3e3;
+                }
+            }
+        }
+        HorizontalLayout {
+            height:54px;
+            spacing:7px;
+            for on[i] in root.aux:Rectangle {
+                background:on ? #157268 : #223546;
+                border-radius:9px;
+                Label {
+                    text:i==2 ? "REC" : "AUX " + (i+2);
+                    horizontal-alignment:center;
+                }
+                TouchArea {
+                    enabled:!root.settings;
+                    changed pressed=> {
+                        root.act(10+i,self.pressed ? 1 : 0);
+                    }
+                }
+            }
+            Btn {
+                label:"DISARM";
+                enabled:root.armed;
+                selected:root.armed;
+                hit=> {
+                    root.act(7,1);
+                }
+            }
+            Btn {
+                label:root.settings ? "Назад" : "Настройки";
+                enabled:!root.busy;
+                width:130px;
+                hit=> {
+                    root.settings=!root.settings;
+                    keys.focus();
+                    root.act(8,1);
+                }
+            }
+        }
+        HorizontalLayout {
+            height:26px;
+            spacing:10px;
+            Label {
+                text:root.info[16];
+                font-size:14px;
+                color:#90b3c9;
+            }
+            Label {
+                width:350px;
+                text:root.info[17];
+                font-size:14px;
+                color:#90b3c9;
+                horizontal-alignment:right;
             }
         }
     }
