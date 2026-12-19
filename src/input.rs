@@ -1,21 +1,19 @@
 use crate::{Shared, control::Mode};
 use gilrs::{Axis, Button::*, Gilrs, ff::*};
-use std::{
-    thread,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 pub fn poll(state: Shared) {
     let Ok(mut g) = Gilrs::new() else {
         state.lock().unwrap().status = "Ошибка Gilrs".into();
         return;
     };
+    let timer = crate::pacing::Timer::new();
     let mut active = None;
     let mut prev = [true; 8];
     let mut last = Instant::now();
     let mut warning = false;
     let mut _effect = None;
     loop {
-        thread::sleep(Duration::from_millis(2));
+        timer.wait(Duration::from_millis(2));
         let mut lost = false;
         while let Some(e) = g.next_event() {
             if Some(e.id) == active && matches!(e.event, gilrs::EventType::Disconnected) {

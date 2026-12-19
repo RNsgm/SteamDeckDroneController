@@ -1,4 +1,4 @@
-use crate::{Shared, control::*, crsf::*, folder};
+use crate::{Shared, control::*, crsf::*, folder, pacing, trace::Trace};
 use std::{
     io::{ErrorKind, Read, Write},
     sync::mpsc,
@@ -10,14 +10,37 @@ fn receive(
     mut port: Box<dyn serialport::SerialPort>,
     out: mpsc::SyncSender<Result<Telemetry, String>>,
     end: mpsc::Receiver<()>,
+    trace: Option<Trace>,
 ) {
     let mut decoder = Decoder::default();
     let mut t = Telemetry::default();
-    let mut buf = [0; 512];
+    let mut buf = [0; 1024];
+    let timer = pacing::Timer::new();
     while matches!(end.try_recv(), Err(mpsc::TryRecvError::Empty)) {
-        match port.read(&mut buf) {
+        // Duplicate Windows handles share synchronous I/O. Never wait for new
+        // bytes in ReadFile: only one reader consumes the reported queue.
+        let n = match port.bytes_to_read() {
+            Ok(0) => {
+                timer.wait(Duration::from_micros(750));
+                continue;
+            }
+            Ok(n) => (n as usize).min(buf.len()),
+            Err(e) => {
+                let _ = out.send(Err(e.to_string()));
+                break;
+            }
+        };
+        match port.read(&mut buf[..n]) {
             Ok(n) if n > 0 => {
-                decoder.feed(&buf[..n], &mut t);
+                let at = Instant::now();
+                if let Some(log) = &trace {
+                    log.record(at, "RX", &buf[..n], 0);
+                }
+                decoder.decode(&buf[..n], &mut t, |kind, bytes| {
+                    if let Some(log) = &trace {
+                        log.record(at, kind, bytes, 0);
+                    }
+                });
                 if out.send(Ok(t.clone())).is_err() {
                     break;
                 }
@@ -31,7 +54,7 @@ fn receive(
                 let _ = out.send(Err(e.to_string()));
                 break;
             }
-            _ => thread::sleep(Duration::from_millis(1)),
+            _ => timer.wait(Duration::from_millis(1)),
         }
     }
 }
@@ -44,12 +67,22 @@ fn run(state: &Shared, p: &Profile, session: u64) -> Result<(), String> {
     let rx = tx.try_clone().map_err(err)?;
     let (out, input) = mpsc::sync_channel(16);
     let (_end, stop) = mpsc::channel();
-    thread::spawn(move || receive(rx, out, stop));
+    let base = format!(
+        "{}-{session}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis()
+    );
+    let trace = Trace::start(&base, p.baud);
+    let rx_trace = trace.clone();
+    thread::spawn(move || receive(rx, out, stop, Some(rx_trace)));
     {
         let mut s = state.lock().unwrap();
         if !s.requested || s.session != session || (s.mode == Mode::Control && !s.healthy()) {
             return Err("Нет геймпада".into());
         }
+        s.log_base = base;
         s.live = true;
         s.status = if s.mode == Mode::TelemetryOnly {
             "Телеметрия · управление заблокировано"
@@ -60,7 +93,7 @@ fn run(state: &Shared, p: &Profile, session: u64) -> Result<(), String> {
         s.ctrl = Control::default();
         s.telem = Telemetry::default();
     }
-    transmit(state, p, session, &mut tx, input)
+    transmit(state, p, session, &mut tx, input, Some(trace))
 }
 fn transmit(
     state: &Shared,
@@ -68,9 +101,12 @@ fn transmit(
     session: u64,
     tx: &mut impl Write,
     input: mpsc::Receiver<Result<Telemetry, String>>,
+    trace: Option<Trace>,
 ) -> Result<(), String> {
     let telemetry_only = state.lock().unwrap().mode == Mode::TelemetryOnly;
     let period = Duration::from_micros(if p.baud == 115200 { 4000 } else { 2000 });
+    let timer = pacing::Timer::new();
+    let mut max_write = 0f32;
     let mut last = Instant::now();
     let mut next = last;
     let mut window = last;
@@ -103,6 +139,9 @@ fn transmit(
             if window.elapsed() >= Duration::from_secs(1) {
                 s.hz = count as f32 / window.elapsed().as_secs_f32();
                 s.gap = max_gap;
+                s.write_ms = max_write;
+                max_write = 0.;
+                s.trace_lost = trace.as_ref().map_or(0, Trace::lost);
                 window = now;
                 count = 0;
                 max_gap = 0.;
@@ -121,17 +160,24 @@ fn transmit(
                 !s.ctrl.armed && s.telem.device.is_empty() && now >= ping_at,
             )
         };
+        let started = Instant::now();
         tx.write_all(&packet).map_err(|e| e.to_string())?;
+        let spent = started.elapsed();
+        max_write = max_write.max(spent.as_secs_f32() * 1000.);
+        if let Some(log) = &trace {
+            log.record(started, "TX", &[], spent.as_micros() as u64);
+        }
         count += 1;
         if probe {
+            let probe_at = Instant::now();
             tx.write_all(&ping()).map_err(|e| e.to_string())?;
+            if let Some(log) = &trace {
+                log.record(probe_at, "PING", &[], probe_at.elapsed().as_micros() as u64);
+            }
             ping_at = Instant::now() + Duration::from_secs(3);
         }
-        next += period;
-        if Instant::now() > next {
-            next = Instant::now() + period;
-        }
-        thread::sleep(next.saturating_duration_since(Instant::now()));
+        next = pacing::next_deadline(next, period, Instant::now());
+        timer.wait(next.saturating_duration_since(Instant::now()));
     }
 }
 pub fn serial(state: Shared) {
@@ -166,12 +212,12 @@ pub fn logs(state: Shared) {
             .as_millis();
         if session != s.session {
             session = s.session;
-            let name = format!("{ms}-{session}.csv");
+            let name = format!("{}.csv", s.log_base);
             let dir = folder().join("logs");
             const HEADER: &str = concat!(
                 "unix_ms,profile,arm_command,roll,pitch,throttle,yaw,volts,amps,mah,rssi,lq,snr,",
                 "lat,lon,alt_m,sats,kmh,climb,fc_pitch,fc_roll,fc_yaw,mode,hz,max_gap_ms,input_age_ms,crc_errors",
-                ",aux2,aux3,aux4,aux5,aux6,aux7,aux8,aux9"
+                ",aux2,aux3,aux4,aux5,aux6,aux7,aux8,aux9,rx_bytes,valid_frames,skipped_bytes,rssi_raw,max_write_ms,trace_lost"
             );
             let f = std::fs::create_dir_all(&dir)
                 .and_then(|_| std::fs::File::create_new(dir.join(&name)))
@@ -202,7 +248,19 @@ pub fn logs(state: Shared) {
                 s.ctrl.armed.to_string(),
                 format!("{},{},{},{}", c[0], c[1], c[2], c[3]),
                 fields(t.battery, format!("{},{},{}", t.voltage, t.current, t.mah)),
-                fields(t.link, format!("{},{},{}", t.rssi, t.lq, t.snr)),
+                fields(
+                    t.link,
+                    format!(
+                        "{},{},{}",
+                        if t.rssi_raw == 0 {
+                            String::new()
+                        } else {
+                            t.rssi.to_string()
+                        },
+                        t.lq,
+                        t.snr
+                    ),
+                ),
                 fields(
                     t.gps,
                     format!("{},{},{},{},{}", t.lat, t.lon, t.alt, t.sats, t.speed),
@@ -227,7 +285,18 @@ pub fn logs(state: Shared) {
                 .map(u16::to_string)
                 .collect::<Vec<_>>()
                 .join(",");
-            if writeln!(f, "{row},{aux}").is_err() {
+            if writeln!(
+                f,
+                "{row},{aux},{},{},{},{},{:.3},{}",
+                t.bytes,
+                t.frames,
+                t.skipped,
+                fields(t.link, t.rssi_raw.to_string()),
+                s.write_ms,
+                s.trace_lost
+            )
+            .is_err()
+            {
                 file = None;
                 state.lock().unwrap().log = "Ошибка записи".into();
             }
@@ -276,7 +345,7 @@ mod tests {
             frames: 0,
         };
         let (_sender, input) = mpsc::channel();
-        transmit(&state, &Profile::default(), 0, &mut cable, input).unwrap();
+        transmit(&state, &Profile::default(), 0, &mut cable, input, None).unwrap();
         let mut s = state.lock().unwrap();
         assert_eq!(cable.frames, 1);
         assert!(!s.live && !s.requested && !s.ctrl.armed);
@@ -289,6 +358,7 @@ mod tests {
             0,
             &mut cable,
             mpsc::channel().1,
+            None,
         )
         .unwrap();
         assert_eq!(cable.frames, 1);
@@ -299,7 +369,7 @@ mod tests {
         state.lock().unwrap().tick = Some(Instant::now() - WATCH);
         let mut bytes = Vec::new();
         let (_sender, input) = mpsc::channel();
-        assert!(transmit(&state, &Profile::default(), 0, &mut bytes, input).is_err());
+        assert!(transmit(&state, &Profile::default(), 0, &mut bytes, input, None).is_err());
         assert!(bytes.is_empty());
     }
 
@@ -315,9 +385,10 @@ mod tests {
         let tx_state = state.clone();
         let (out, input) = mpsc::sync_channel(16);
         let (end, stop) = mpsc::channel();
-        let reader = thread::spawn(move || receive(rx, out, stop));
-        let sender =
-            thread::spawn(move || transmit(&tx_state, &Profile::default(), 0, &mut slave, input));
+        let reader = thread::spawn(move || receive(rx, out, stop, None));
+        let sender = thread::spawn(move || {
+            transmit(&tx_state, &Profile::default(), 0, &mut slave, input, None)
+        });
         let mut packet = [0u8; 26];
         master.read_exact(&mut packet).unwrap();
         assert_eq!(
@@ -389,7 +460,7 @@ mod tests {
             frames: 0,
         };
         let (_sender, input) = mpsc::channel();
-        transmit(&state, &Profile::default(), 0, &mut sink, input).unwrap();
+        transmit(&state, &Profile::default(), 0, &mut sink, input, None).unwrap();
         assert!(sink.frames > 1);
     }
 
@@ -418,7 +489,7 @@ mod tests {
         drop(out);
         let mut written = Vec::new();
         assert_eq!(
-            transmit(&state, &Profile::default(), id, &mut written, input).unwrap_err(),
+            transmit(&state, &Profile::default(), id, &mut written, input, None).unwrap_err(),
             "RX остановлен"
         );
         assert!(written.is_empty());
@@ -444,9 +515,10 @@ mod tests {
         let id = s.session;
         let state = Arc::new(Mutex::new(s));
         let other = state.clone();
-        let reader = thread::spawn(move || receive(rx, out, stop));
-        let worker =
-            thread::spawn(move || transmit(&other, &Profile::default(), id, &mut slave, input));
+        let reader = thread::spawn(move || receive(rx, out, stop, None));
+        let worker = thread::spawn(move || {
+            transmit(&other, &Profile::default(), id, &mut slave, input, None)
+        });
         let frame = [
             0xea,
             4,
@@ -507,7 +579,7 @@ mod tests {
         }
         let mut capture = Capture(state.clone(), Vec::new());
         let (_out, input) = mpsc::channel();
-        transmit(&state, &Profile::default(), id, &mut capture, input).unwrap();
+        transmit(&state, &Profile::default(), id, &mut capture, input, None).unwrap();
         let mut expected = [172; 16];
         for i in [0, 1, 3] {
             expected[i] = 992;

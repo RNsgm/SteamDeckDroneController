@@ -57,6 +57,9 @@ pub struct Telemetry {
     pub mah: u32,
     pub percent: u8,
     pub rssi: i16,
+    pub rssi_raw: u8,
+    pub frames: u64,
+    pub skipped: u64,
     pub lq: u8,
     pub snr: i8,
     pub lat: f64,
@@ -117,7 +120,13 @@ impl Telemetry {
                 self.battery = now;
             }
             0x14 if p.len() >= 10 && p[2] <= 100 => {
-                self.rssi = -i16::from(p[usize::from(p[4] == 1)]);
+                self.rssi_raw = p[usize::from(p[4] == 1)];
+                // CRSF normally reports a positive magnitude. Some modules send signed dBm.
+                self.rssi = if self.rssi_raw > 127 {
+                    i16::from(self.rssi_raw as i8)
+                } else {
+                    -i16::from(self.rssi_raw)
+                };
                 self.lq = p[2];
                 self.snr = p[3] as i8;
                 self.link = now;
@@ -165,7 +174,16 @@ impl Telemetry {
 #[derive(Default)]
 pub struct Decoder(Vec<u8>);
 impl Decoder {
+    #[cfg(test)]
     pub fn feed(&mut self, data: &[u8], t: &mut Telemetry) {
+        self.decode(data, t, |_, _| {});
+    }
+    pub fn decode(
+        &mut self,
+        data: &[u8],
+        t: &mut Telemetry,
+        mut event: impl FnMut(&'static str, &[u8]),
+    ) {
         t.bytes += data.len() as u64;
         t.raw = format!("{:02X?}", &data[..data.len().min(64)]);
         self.0.extend_from_slice(data);
@@ -173,18 +191,38 @@ impl Decoder {
             if !matches!(self.0[0], 0xc8 | 0xea | 0xee | 0xec | 0x00)
                 || !(2..=62).contains(&self.0[1])
             {
+                t.skipped += 1;
                 self.0.remove(0);
                 continue;
             }
             let end = self.0[1] as usize + 2;
             if self.0.len() < end {
+                // A corrupt length must not block a complete verified frame behind it.
+                if let Some(offset) = (1..self.0.len().saturating_sub(3)).find(|&offset| {
+                    let b = &self.0[offset..];
+                    let n = b[1] as usize + 2;
+                    matches!(b[0], 0xea | 0xc8 | 0xee | 0xec)
+                        && (4..=64).contains(&n)
+                        && b.len() >= n
+                        && matches!(b[2], 0x02 | 0x07 | 0x08 | 0x14 | 0x1e | 0x21 | 0x29)
+                        && crc8_dvb_s2(&b[2..n - 1]) == b[n - 1]
+                }) {
+                    event("RESYNC", &self.0[..offset]);
+                    t.skipped += offset as u64;
+                    self.0.drain(..offset);
+                    continue;
+                }
                 break;
             }
             if crc8_dvb_s2(&self.0[2..end - 1]) != self.0[end - 1] {
+                event("CRC_ERR", &self.0[..end]);
                 t.bad += 1;
+                t.skipped += 1;
                 self.0.remove(0);
                 continue;
             }
+            t.frames += 1;
+            event("FRAME", &self.0[..end]);
             t.parse(self.0[2], &self.0[3..end - 1]);
             self.0.drain(..end);
         }
@@ -238,5 +276,25 @@ mod tests {
                 assert_eq!(*ch, v);
             }
         }
+    }
+
+    #[test]
+    fn both_rssi_encodings_and_active_antenna() {
+        let mut t = Telemetry::default();
+        for (byte, expected) in [(75, -75), (226, -30), (244, -12), (250, -6), (0, 0)] {
+            t.parse(0x14, &[42, byte, 99, 253, 1, 0, 0, 0, 0, 0]);
+            assert_eq!((t.rssi_raw, t.rssi, t.snr), (byte, expected, -3));
+        }
+    }
+    #[test]
+    fn recover_after_bad_length_and_fragmentation() {
+        let mut t = Telemetry::default();
+        let mut d = Decoder::default();
+        let data = frame(7, &[0, 100]);
+        d.feed(&[0xea, 62, 7], &mut t);
+        for b in data {
+            d.feed(&[b], &mut t);
+        }
+        assert_eq!((t.frames, t.skipped, t.climb), (1, 3, 1.));
     }
 }

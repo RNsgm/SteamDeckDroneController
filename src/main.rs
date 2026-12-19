@@ -2,6 +2,8 @@ mod control;
 mod crsf;
 mod input;
 mod link;
+mod pacing;
+mod trace;
 mod video;
 use control::*;
 use crsf::fresh;
@@ -171,6 +173,32 @@ fn calibrate(s: &mut State) {
 fn model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> {
     ModelRc::from(Rc::new(VecModel::from(v)))
 }
+fn age(at: Option<std::time::Instant>) -> String {
+    match at {
+        None => "нет данных".into(),
+        Some(t) if fresh(at) => format!("{:.1} с назад", t.elapsed().as_secs_f32()),
+        Some(t) => format!("устарело · {} с назад", t.elapsed().as_secs()),
+    }
+}
+fn short_age(at: Option<std::time::Instant>) -> String {
+    at.map_or_else(
+        || "—".into(),
+        |t| {
+            format!(
+                "{}{} с",
+                if fresh(at) { "" } else { "!" },
+                t.elapsed().as_secs()
+            )
+        },
+    )
+}
+fn rssi_label(raw: u8, value: i16) -> String {
+    match raw {
+        0 => "—".into(),
+        128.. => format!("≈{value} dBm"),
+        _ => format!("{value} dBm"),
+    }
+}
 fn show(ui: &Root, s: &State, v: &mut video::Video) {
     if let Some(bytes) = v.read() {
         ui.set_video(slint::Image::from_rgb8(
@@ -220,7 +248,7 @@ fn show(ui: &Root, s: &State, v: &mut video::Video) {
         } else {
             v.status.clone()
         },
-        if fresh(t.battery) {
+        if t.battery.is_some() {
             format!(
                 "{:.1} V    {:.1} A    {} mAh    {}%",
                 t.voltage, t.current, t.mah, t.percent
@@ -228,13 +256,18 @@ fn show(ui: &Root, s: &State, v: &mut video::Video) {
         } else {
             "Батарея   —".into()
         },
-        if fresh(t.link) {
-            format!("LQ {}%    {} dBm    SNR {} dB", t.lq, t.rssi, t.snr)
+        if t.link.is_some() {
+            format!(
+                "LQ {}%    {}    SNR {} dB",
+                t.lq,
+                rssi_label(t.rssi_raw, t.rssi),
+                t.snr
+            )
         } else {
             "LQ   —     RSSI   —     SNR   —".into()
         },
-        if fresh(t.mode_at) {
-            if p.betaflight {
+        if t.mode_at.is_some() {
+            if p.betaflight && fresh(t.mode_at) {
                 format!("BF   {}   ·   {}", t.mode, t.bf_state())
             } else {
                 format!("Режим   {}", t.mode)
@@ -242,25 +275,25 @@ fn show(ui: &Root, s: &State, v: &mut video::Video) {
         } else {
             "Режим FC   —".into()
         },
-        if fresh(t.gps) {
+        if t.gps.is_some() {
             format!("GPS {}   {:.5}   {:.5}", t.sats, t.lat, t.lon)
         } else {
             "GPS   —".into()
         },
         format!(
             "{}    {}",
-            if fresh(t.gps) {
+            if t.gps.is_some() {
                 format!("{} м   {:.1} км/ч", t.alt, t.speed)
             } else {
                 "Высота   —".into()
             },
-            if fresh(t.vario) {
+            if t.vario.is_some() {
                 format!("{:+.1} м/с", t.climb)
             } else {
                 "".into()
             }
         ),
-        if fresh(t.attitude) {
+        if t.attitude.is_some() {
             format!(
                 "P {:.0}°   R {:.0}°   Y {:.0}°",
                 t.angles[0], t.angles[1], t.angles[2]
@@ -297,7 +330,20 @@ fn show(ui: &Root, s: &State, v: &mut video::Video) {
             "Центр".into()
         },
         if s.live {
-            format!("{}  CRC {}   {}", t.device, t.bad, t.raw)
+            format!(
+                "{}CRC {} · RX {} · OK {} · запись {:.1} мс   {}  {}",
+                if s.trace_lost > 0 {
+                    format!("Потери лога {} · ", s.trace_lost)
+                } else {
+                    String::new()
+                },
+                t.bad,
+                t.bytes,
+                t.frames,
+                s.write_ms,
+                t.device,
+                t.raw
+            )
         } else {
             format!(
                 "R2 {:.0}%    L2 {:.0}%    ·    F1–F4 / F13–F16   AUX 6–9",
@@ -312,6 +358,17 @@ fn show(ui: &Root, s: &State, v: &mut video::Video) {
             s.pad.clone()
         },
     ];
+    let times = [t.battery, t.link, t.mode_at, t.gps, t.vario, t.attitude];
+    let mut ages = times.map(age);
+    ages[4] = format!(
+        "GPS {}   ·   Vario {}",
+        short_age(t.gps),
+        short_age(t.vario)
+    );
+    ui.set_ages(model(ages.into_iter().map(SharedString::from).collect()));
+    let mut stale = times.map(|at| at.is_some() && !fresh(at));
+    stale[4] |= stale[3];
+    ui.set_stale(model(stale.to_vec()));
     ui.set_info(model(details.into_iter().map(SharedString::from).collect()));
     if ui.get_settings() {
         ui.set_opts(model(
@@ -528,6 +585,19 @@ mod tests {
         let mut invalid = Profile::default();
         invalid.axes[0] = 4;
         assert!(!invalid.valid());
+    }
+    #[test]
+    fn stale_readings_are_visible_but_cannot_arm() {
+        let old = std::time::Instant::now() - Duration::from_secs(8);
+        let t = crsf::Telemetry {
+            battery: Some(old),
+            link: Some(std::time::Instant::now()),
+            lq: 100,
+            ..Default::default()
+        };
+        assert!(age(t.battery).contains("устарело"));
+        assert!(!t.ready());
+        assert_eq!(rssi_label(233, -23), "≈-23 dBm");
     }
     #[test]
     fn fc_status() {

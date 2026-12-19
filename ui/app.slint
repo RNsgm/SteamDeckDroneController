@@ -94,6 +94,8 @@ export component Root inherits Window {
     default-font-size:17px;
     in property<[string]> info;
     in property<[string]> opts;
+    in property<[string]> ages;
+    in property<[bool]> stale;
     in property<[bool]> aux;
     in property<bool> busy;
     in property<bool> controls-enabled;
@@ -258,23 +260,27 @@ export component Root inherits Window {
                     padding:12px;
                     spacing:8px;
                     Rectangle {
-                        height:74px;
+                        height:106px;
                         background:#07131fee;
                         border-radius:9px;
                         VerticalLayout {
-                            padding:9px;
-                            HorizontalLayout {
-                                for line in [6,7,8]:Label {
-                                    text:root.info[line];
-                                    horizontal-alignment:center;
-                                    font-weight:700;
-                                }
-                            }
-                            HorizontalLayout {
-                                for line in [9,10,11]:Label {
-                                    text:root.info[line];
-                                    horizontal-alignment:center;
-                                    color:#bed3e3;
+                            padding:7px;
+                            spacing:4px;
+                            for group in [0,3]:HorizontalLayout {
+                                for col in [0,1,2]:VerticalLayout {
+                                    Label {
+                                        text:root.info[6+group+col];
+                                        horizontal-alignment:center;
+                                        font-size:16px;
+                                        font-weight:700;
+                                        color:root.stale[group+col] ? #ffbc83 : #e7edf7;
+                                    }
+                                    Label {
+                                        text:root.ages[group+col];
+                                        horizontal-alignment:center;
+                                        font-size:13px;
+                                        color:root.stale[group+col] ? #ffab68 : #8badc5;
+                                    }
                                 }
                             }
                         }

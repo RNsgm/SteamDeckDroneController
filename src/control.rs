@@ -166,6 +166,9 @@ pub struct State {
     pub gap: f32,
     pub age: f32,
     pub log: String,
+    pub log_base: String,
+    pub write_ms: f32,
+    pub trace_lost: u64,
     pub keys: [bool; 4],
     pub calibration: Option<([f32; 3], [f32; 3])>,
     pub rec: bool,
@@ -191,6 +194,8 @@ impl State {
         self.requested = true;
         self.status = "Открытие порта".into();
         self.log.clear();
+        self.trace_lost = 0;
+        self.write_ms = 0.;
         self.gap = 0.;
         self.age = 0.;
     }
