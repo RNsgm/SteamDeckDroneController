@@ -152,6 +152,7 @@ pub struct State {
     pub raw: [f32; 4],
     pub tick: Option<Instant>,
     pub requested: bool,
+    pub monitor: bool,
     pub live: bool,
     pub status: String,
     pub hz: f32,
@@ -164,8 +165,28 @@ pub struct State {
     pub session: u64,
 }
 impl State {
+    pub fn controls_enabled(&self) -> bool {
+        !self.monitor && self.healthy()
+    }
+    pub fn connect(&mut self, monitor: bool) {
+        if self.requested {
+            return;
+        }
+        self.monitor = monitor || !self.healthy();
+        self.ctrl = Default::default();
+        self.rec = false;
+        self.keys = [false; 4];
+        self.session += 1;
+        self.requested = true;
+        self.status = "Открытие порта".into();
+        self.log.clear();
+        self.gap = 0.;
+        self.age = 0.;
+    }
     pub fn stop(&mut self, msg: &str) {
         self.requested = false;
+        self.monitor = false;
+        self.keys = [false; 4];
         self.live = false;
         self.ctrl = Control::default();
         self.status = msg.into();
@@ -180,7 +201,7 @@ impl State {
                 .is_some_and(|t| t.elapsed() < Duration::from_millis(100))
     }
     pub fn warning(&self) -> &'static str {
-        if !self.live {
+        if !self.live || self.monitor {
             return "";
         }
         if !self.telem.ready() {
@@ -210,6 +231,9 @@ impl State {
         ""
     }
     pub fn action(&mut self, i: usize, down: bool) {
+        if !self.controls_enabled() {
+            return;
+        }
         if i == 2 {
             self.rec = down;
         } else if down {

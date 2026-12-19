@@ -187,6 +187,7 @@ fn show(ui: &Root, s: &State, v: &mut video::Video) {
     ui.set_throttle(c.throttle);
     ui.set_armed(c.armed);
     ui.set_busy(s.requested);
+    ui.set_controls_enabled(s.controls_enabled());
     ui.set_aux(model(c.aux.to_vec()));
     let warn = s.warning();
     ui.set_alert(!warn.is_empty() || s.status.starts_with("STOP"));
@@ -203,10 +204,14 @@ fn show(ui: &Root, s: &State, v: &mut video::Video) {
         } else {
             warn.into()
         },
-        format!(
-            " {:.0} Гц   ·   Δ max {:.1} мс   ·   ввод {:.1} мс",
-            s.hz, s.gap, s.age
-        ),
+        if s.monitor {
+            format!("RX {} байт   ·   TX выключен", t.bytes)
+        } else {
+            format!(
+                " {:.0} Гц   ·   Δ max {:.1} мс   ·   ввод {:.1} мс",
+                s.hz, s.gap, s.age
+            )
+        },
         if v.status.is_empty() {
             "Видео выключено".into()
         } else {
@@ -260,7 +265,9 @@ fn show(ui: &Root, s: &State, v: &mut video::Video) {
         } else {
             "P   —     R   —     Y   —".into()
         },
-        if c.armed {
+        if !s.controls_enabled() {
+            "Управление заблокировано".into()
+        } else if c.armed {
             "CH5  ·  ARM".into()
         } else if let Some(h) = c.held {
             format!("ARM  {:.1} с", 1.5 - h.elapsed().as_secs_f32())
@@ -272,7 +279,11 @@ fn show(ui: &Root, s: &State, v: &mut video::Video) {
             c.throttle * 100.,
             c.sticks[2] * 100.
         ),
-        if c.armed {
+        if s.monitor {
+            "Для управления переподключитесь".into()
+        } else if !s.healthy() {
+            "Нужен геймпад".into()
+        } else if c.armed {
             "Снять ARM · A + L1".into()
         } else {
             "ARM · A + L1 на 1,5 с".into()
@@ -338,7 +349,10 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     let state = shared.clone();
     ui.on_rear(move |i, down| {
-        state.lock().unwrap().keys[i as usize] = down;
+        let mut s = state.lock().unwrap();
+        if s.controls_enabled() {
+            s.keys[i as usize] = down;
+        }
     });
     let state = shared.clone();
     let weak = ui.as_weak();
@@ -411,19 +425,15 @@ fn main() -> Result<(), slint::PlatformError> {
                 if preview {
                     return;
                 }
-                if !s.healthy() {
-                    s.status = "Сначала подключите геймпад".into();
-                } else if !list.contains(&s.cfg.port) {
+                let monitor = d == 0 || !s.healthy();
+                if !list.contains(&s.cfg.port) {
                     s.status = "Выберите доступный порт".into();
-                } else if s.cfg.axes[0] == s.cfg.axes[1] || s.cfg.axes[..2].contains(&s.cfg.axes[2])
+                } else if !monitor
+                    && (s.cfg.axes[0] == s.cfg.axes[1] || s.cfg.axes[..2].contains(&s.cfg.axes[2]))
                 {
                     s.status = "Назначьте разные оси".into();
                 } else {
-                    s.session += 1;
-                    s.requested = true;
-                    s.status = "Открытие порта".into();
-                    s.log.clear();
-                    s.gap = 0.;
+                    s.connect(monitor);
                 }
             }
             9 => {

@@ -69,6 +69,7 @@ pub struct Telemetry {
     pub mode: String,
     pub device: String,
     pub raw: String,
+    pub bytes: u64,
     pub bad: u64,
 }
 pub fn fresh(t: Option<Instant>) -> bool {
@@ -159,13 +160,14 @@ impl Telemetry {
             }
             _ => return,
         }
-        self.raw = format!("{kind:02X} {p:02X?}");
     }
 }
 #[derive(Default)]
 pub struct Decoder(Vec<u8>);
 impl Decoder {
     pub fn feed(&mut self, data: &[u8], t: &mut Telemetry) {
+        t.bytes += data.len() as u64;
+        t.raw = format!("{:02X?}", &data[..data.len().min(64)]);
         self.0.extend_from_slice(data);
         while self.0.len() >= 2 {
             if !matches!(self.0[0], 0xc8 | 0xea | 0xee | 0xec | 0x00)

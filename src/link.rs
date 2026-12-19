@@ -47,11 +47,16 @@ fn run(state: &Shared, p: &Profile, session: u64) -> Result<(), String> {
     thread::spawn(move || receive(rx, out, stop));
     {
         let mut s = state.lock().unwrap();
-        if !s.requested || s.session != session || !s.healthy() {
+        if !s.requested || s.session != session || (!s.monitor && !s.healthy()) {
             return Err("Нет геймпада".into());
         }
         s.live = true;
-        s.status = "Порт открыт".into();
+        s.status = if s.monitor {
+            "Только телеметрия"
+        } else {
+            "Порт открыт"
+        }
+        .into();
         s.ctrl = Control::default();
         s.telem = Telemetry::default();
     }
@@ -76,6 +81,22 @@ fn transmit(
             let mut s = state.lock().unwrap();
             if !s.requested || s.session != session {
                 return Ok(());
+            }
+            // A passive session never reaches either write, even if a gamepad appears.
+            if s.monitor {
+                drop(s);
+                match input.recv_timeout(Duration::from_millis(20)) {
+                    Ok(result) => {
+                        let mut s = state.lock().unwrap();
+                        if !s.requested || s.session != session || !s.monitor {
+                            return Ok(());
+                        }
+                        s.telem = result?;
+                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(_) => return Err("RX остановлен".into()),
+                }
+                continue;
             }
             let now = Instant::now();
             if !s.healthy() || now.duration_since(last) >= WATCH {
@@ -373,5 +394,81 @@ mod tests {
         let (_sender, input) = mpsc::channel();
         transmit(&state, &Profile::default(), 0, &mut sink, input).unwrap();
         assert!(sink.frames > 1);
+    }
+
+    #[test]
+    fn passive_session_ignores_controls_and_hotplug() {
+        let mut s = State::default();
+        s.connect(false);
+        assert!(s.monitor);
+        s.live = true;
+        s.pad = "mock".into();
+        s.tick = Some(Instant::now());
+        assert!(!s.controls_enabled());
+        s.action(0, true);
+        s.action(2, true);
+        assert!(!s.ctrl.armed && !s.ctrl.aux[0] && !s.rec);
+        s.connect(false);
+        assert!(s.monitor);
+        let id = s.session;
+        let state = Arc::new(Mutex::new(s));
+        let (out, input) = mpsc::channel();
+        out.send(Ok(Telemetry {
+            bytes: 42,
+            ..Default::default()
+        }))
+        .unwrap();
+        drop(out);
+        let mut written = Vec::new();
+        assert_eq!(
+            transmit(&state, &Profile::default(), id, &mut written, input).unwrap_err(),
+            "RX остановлен"
+        );
+        assert!(written.is_empty());
+        let mut s = state.lock().unwrap();
+        assert_eq!(s.telem.bytes, 42);
+        s.stop("STOP");
+        s.tick = Some(Instant::now());
+        s.connect(false);
+        assert!(!s.monitor && !s.ctrl.armed);
+    }
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn passive_pty_reads_without_writing() {
+        use serialport::{SerialPort, TTYPort};
+        let (mut master, mut slave) = TTYPort::pair().unwrap();
+        slave.set_timeout(Duration::from_millis(10)).unwrap();
+        let rx = slave.try_clone().unwrap();
+        let (out, input) = mpsc::sync_channel(16);
+        let (end, stop) = mpsc::channel();
+        let mut s = State::default();
+        s.connect(false);
+        s.live = true;
+        let id = s.session;
+        let state = Arc::new(Mutex::new(s));
+        let other = state.clone();
+        let reader = thread::spawn(move || receive(rx, out, stop));
+        let worker =
+            thread::spawn(move || transmit(&other, &Profile::default(), id, &mut slave, input));
+        let frame = [
+            0xea,
+            4,
+            7,
+            255,
+            156,
+            crate::crsf::crc8_dvb_s2(&[7, 255, 156]),
+        ];
+        master.write_all(&frame).unwrap();
+        let start = Instant::now();
+        while state.lock().unwrap().telem.climb != -1. {
+            assert!(start.elapsed() < Duration::from_secs(2));
+            thread::sleep(Duration::from_millis(5));
+        }
+        thread::sleep(Duration::from_millis(150));
+        assert_eq!(master.bytes_to_read().unwrap(), 0);
+        state.lock().unwrap().stop("STOP");
+        worker.join().unwrap().unwrap();
+        drop(end);
+        reader.join().unwrap();
     }
 }

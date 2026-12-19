@@ -41,7 +41,7 @@ pub fn poll(state: Shared) {
         let elapsed = now.duration_since(last);
         last = now;
         if found.is_none() || lost || elapsed >= Duration::from_millis(100) {
-            if s.requested {
+            if s.requested && !s.monitor {
                 s.stop("STOP · потеря ввода");
             }
             s.pad.clear();
@@ -62,6 +62,10 @@ pub fn poll(state: Shared) {
             s.pad = format!("#{} {}", id, pad.name());
         }
         s.tick = Some(now);
+        if s.monitor {
+            prev = [true; 8];
+            continue;
+        }
         s.raw = [
             Axis::LeftStickX,
             Axis::LeftStickY,

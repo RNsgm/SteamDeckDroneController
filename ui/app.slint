@@ -96,6 +96,7 @@ export component Root inherits Window {
     in property<[string]> opts;
     in property<[bool]> aux;
     in property<bool> busy;
+    in property<bool> controls-enabled;
     in property<bool> armed;
     in property<bool> alert;
     in property<float> roll;
@@ -193,12 +194,12 @@ export component Root inherits Window {
                 }
             }
             Btn {
-                label:root.busy ? "Отключить" : "Подключить";
+                label:root.busy ? "Отключить" : root.controls-enabled ? "Подключить" : "Телеметрия";
                 enabled:!root.armed && !root.settings;
                 selected:root.busy;
                 hit=> {
                     keys.focus();
-                    root.act(4,1);
+                    root.act(4,root.controls-enabled ? 1 : 0);
                 }
             }
             Btn {
@@ -416,6 +417,7 @@ export component Root inherits Window {
             height:54px;
             spacing:7px;
             for on[i] in root.aux:Rectangle {
+                opacity:root.controls-enabled ? 1 : 0.4;
                 background:on ? #157268 : #223546;
                 border-radius:9px;
                 Label {
@@ -423,7 +425,7 @@ export component Root inherits Window {
                     horizontal-alignment:center;
                 }
                 TouchArea {
-                    enabled:!root.settings;
+                    enabled:!root.settings && root.controls-enabled;
                     changed pressed=> {
                         root.act(10+i,self.pressed ? 1 : 0);
                     }
