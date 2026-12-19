@@ -51,10 +51,8 @@ fn run(state: &Shared, p: &Profile, session: u64) -> Result<(), String> {
             return Err("Нет геймпада".into());
         }
         s.live = true;
-        s.status = if s.mode == Mode::Bench {
-            "Стенд · фиксированный RC"
-        } else if s.mode == Mode::Passive {
-            "Только телеметрия"
+        s.status = if s.mode == Mode::TelemetryOnly {
+            "Телеметрия · управление заблокировано"
         } else {
             "Порт открыт"
         }
@@ -71,44 +69,22 @@ fn transmit(
     tx: &mut impl Write,
     input: mpsc::Receiver<Result<Telemetry, String>>,
 ) -> Result<(), String> {
-    let bench = state.lock().unwrap().mode == Mode::Bench;
-    let period = Duration::from_micros(if bench {
-        10000
-    } else if p.baud == 115200 {
-        4000
-    } else {
-        2000
-    });
+    let telemetry_only = state.lock().unwrap().mode == Mode::TelemetryOnly;
+    let period = Duration::from_micros(if p.baud == 115200 { 4000 } else { 2000 });
     let mut last = Instant::now();
     let mut next = last;
     let mut window = last;
     let mut count = 0;
     let mut max_gap = 0f32;
-    let mut ping_at = last;
+    let mut ping_at = last + Duration::from_millis(500);
     loop {
         let (packet, probe) = {
             let mut s = state.lock().unwrap();
             if !s.requested || s.session != session {
                 return Ok(());
             }
-            // A passive session never reaches either write, even if a gamepad appears.
-            if s.mode == Mode::Passive {
-                drop(s);
-                match input.recv_timeout(Duration::from_millis(20)) {
-                    Ok(result) => {
-                        let mut s = state.lock().unwrap();
-                        if !s.requested || s.session != session || s.mode != Mode::Passive {
-                            return Ok(());
-                        }
-                        s.telem = result?;
-                    }
-                    Err(mpsc::RecvTimeoutError::Timeout) => {}
-                    Err(_) => return Err("RX остановлен".into()),
-                }
-                continue;
-            }
             let now = Instant::now();
-            if (!bench && !s.healthy()) || now.duration_since(last) >= WATCH {
+            if (!telemetry_only && !s.healthy()) || now.duration_since(last) >= WATCH {
                 return Err("STOP · задержка ввода или TX".into());
             }
             for _ in 0..16 {
@@ -118,7 +94,7 @@ fn transmit(
                     Err(_) => return Err("RX остановлен".into()),
                 }
             }
-            s.age = if bench {
+            s.age = if telemetry_only {
                 0.
             } else {
                 s.tick.unwrap().elapsed().as_secs_f32() * 1000.
@@ -133,8 +109,8 @@ fn transmit(
             }
             last = now;
             (
-                if bench {
-                    // Never derive any bench channel from live input or saved profiles.
+                if telemetry_only {
+                    // Never derive any telemetry-only channel from live input or saved profiles.
                     build_crsf_packet(&[
                         992, 992, 172, 992, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172,
                         172,
@@ -142,7 +118,7 @@ fn transmit(
                 } else {
                     build_crsf_packet(&s.ctrl.channels())
                 },
-                !bench && !s.ctrl.armed && s.telem.device.is_empty() && now >= ping_at,
+                !s.ctrl.armed && s.telem.device.is_empty() && now >= ping_at,
             )
         };
         tx.write_all(&packet).map_err(|e| e.to_string())?;
@@ -418,10 +394,10 @@ mod tests {
     }
 
     #[test]
-    fn passive_session_ignores_controls_and_hotplug() {
+    fn telemetry_session_ignores_controls_and_hotplug() {
         let mut s = State::default();
         s.connect(Mode::Control);
-        assert_eq!(s.mode, Mode::Passive);
+        assert_eq!(s.mode, Mode::TelemetryOnly);
         s.live = true;
         s.pad = "mock".into();
         s.tick = Some(Instant::now());
@@ -430,7 +406,7 @@ mod tests {
         s.action(2, true);
         assert!(!s.ctrl.armed && !s.ctrl.aux[0] && !s.rec);
         s.connect(Mode::Control);
-        assert_eq!(s.mode, Mode::Passive);
+        assert_eq!(s.mode, Mode::TelemetryOnly);
         let id = s.session;
         let state = Arc::new(Mutex::new(s));
         let (out, input) = mpsc::channel();
@@ -455,7 +431,7 @@ mod tests {
     }
     #[cfg(target_os = "linux")]
     #[test]
-    fn passive_pty_reads_without_writing() {
+    fn telemetry_pty_receives_and_streams_locked_channels() {
         use serialport::{SerialPort, TTYPort};
         let (mut master, mut slave) = TTYPort::pair().unwrap();
         slave.set_timeout(Duration::from_millis(10)).unwrap();
@@ -485,8 +461,16 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(2));
             thread::sleep(Duration::from_millis(5));
         }
-        thread::sleep(Duration::from_millis(150));
-        assert_eq!(master.bytes_to_read().unwrap(), 0);
+        master.set_timeout(Duration::from_secs(1)).unwrap();
+        let mut expected = [172; 16];
+        for i in [0, 1, 3] {
+            expected[i] = 992;
+        }
+        for _ in 0..10 {
+            let mut packet = [0; 26];
+            master.read_exact(&mut packet).unwrap();
+            assert_eq!(packet, build_crsf_packet(&expected));
+        }
         state.lock().unwrap().stop("STOP");
         worker.join().unwrap().unwrap();
         drop(end);
@@ -494,9 +478,9 @@ mod tests {
     }
 
     #[test]
-    fn bench_ignores_all_live_channels() {
+    fn telemetry_only_ignores_all_live_channels() {
         let mut s = State::default();
-        s.connect(Mode::Bench);
+        s.connect(Mode::TelemetryOnly);
         s.live = true;
         s.pad = "mock".into();
         s.tick = Some(Instant::now());

@@ -144,8 +144,7 @@ impl Control {
 pub enum Mode {
     #[default]
     Control,
-    Passive,
-    Bench,
+    TelemetryOnly,
 }
 
 #[derive(Default, Clone)]
@@ -181,7 +180,7 @@ impl State {
             return;
         }
         self.mode = if mode == Mode::Control && !self.healthy() {
-            Mode::Passive
+            Mode::TelemetryOnly
         } else {
             mode
         };

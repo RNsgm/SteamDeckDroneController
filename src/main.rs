@@ -204,13 +204,11 @@ fn show(ui: &Root, s: &State, v: &mut video::Video) {
         } else {
             warn.into()
         },
-        if s.mode == Mode::Bench {
+        if s.mode == Mode::TelemetryOnly {
             format!(
                 "TX {:.0} Гц   ·   RX {} байт   ·   ARM выкл.",
                 s.hz, t.bytes
             )
-        } else if s.mode == Mode::Passive {
-            format!("RX {} байт   ·   TX выключен", t.bytes)
         } else {
             format!(
                 " {:.0} Гц   ·   Δ max {:.1} мс   ·   ввод {:.1} мс",
@@ -333,7 +331,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let ui = Root::new()?;
     let mut list = if preview { Vec::new() } else { ports() };
     let (mut profiles, status) = match Profiles::load() {
-        Ok(p) => (p, "Стенд · передача выключена".to_string()),
+        Ok(p) => (p, "Передача выключена".to_string()),
         Err(e) => (Profiles::default(), format!("Ошибка настроек · {e}")),
     };
     let index = profiles.selected;
@@ -430,10 +428,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 if preview {
                     return;
                 }
-                let mode = if d == 2 {
-                    Mode::Bench
-                } else if d == 0 || !s.healthy() {
-                    Mode::Passive
+                let mode = if d == 0 || !s.healthy() {
+                    Mode::TelemetryOnly
                 } else {
                     Mode::Control
                 };
@@ -496,7 +492,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 show(
                     &ui,
                     &State {
-                        status: "Стенд · передача выключена".into(),
+                        status: "Передача выключена".into(),
                         ..Default::default()
                     },
                     &mut video::Video::default(),
